@@ -1,6 +1,8 @@
 # Bigma
 
-![Blood](https://img.shields.io/badge/%F0%9F%A9%B8_Blood-D92638?style=flat-square)
+![Blood](https://img.shields.io/badge/Blood-D92638?style=flat-square&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0xMiAyLjY5bDUuNjYgNS42NmE4IDggMCAxIDEtMTEuMzEgMHoiLz48L3N2Zz4%3D)
+
+<video src="https://z3n3x.github.io/Bigma/bigma_guide.mp4" controls autoplay muted loop playsinline width="100%"></video>
 
 Figma-style visual full-stack `.blood` builder styled in the `blood-lang.org` palette, with multi-target export and lossless round-trip serialization.
 
@@ -52,9 +54,3 @@ Created by [z3n3x](https://github.com/z3n3x).
 ## License
 
 [MIT](./LICENSE)
-
-## Demo
-
-<video src="./bigma_guide.mp4" controls width="100%"></video>
-
-[Watch bigma_guide.mp4](./bigma_guide.mp4)
