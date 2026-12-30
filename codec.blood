@@ -202,7 +202,8 @@ pub fn export_blood(doc: BigmaDoc) -> str {
     for i in 0..doc.nodes.len() {
         let n = doc.nodes[i].clone()
         let vis = if n.visible { "1" } else { "0" }
-        out.push("// @bigma:node|${n.id}|${n.parent_id}|${node_kind_tag(n.kind)}|${escape_pipe(n.name)}|${size_mode_tag(n.w_mode)}|${fmt_f32_1(n.w_pt)}|${size_mode_tag(n.h_mode)}|${fmt_f32_1(n.h_pt)}|${fmt_f32_1(n.gap)}|${fmt_f32_1(n.pad)}|${fmt_f32_1(n.radius)}|${fmt_f32_1(n.border_w)}|${escape_pipe(n.bg_hex)}|${escape_pipe(n.border_hex)}|${escape_pipe(n.text_hex)}|${fmt_f32_1(n.font_pt)}|${n.font_weight}|${n.align_mode}|${n.justify_mode}|${escape_pipe(n.text)}|${escape_pipe(n.action_msg)}|${n.route_idx}|$vis\n")
+        let fp = if n.free_pos { "1" } else { "0" }
+        out.push("// @bigma:node|${n.id}|${n.parent_id}|${node_kind_tag(n.kind)}|${escape_pipe(n.name)}|${size_mode_tag(n.w_mode)}|${fmt_f32_1(n.w_pt)}|${size_mode_tag(n.h_mode)}|${fmt_f32_1(n.h_pt)}|${fmt_f32_1(n.gap)}|${fmt_f32_1(n.pad)}|${fmt_f32_1(n.radius)}|${fmt_f32_1(n.border_w)}|${escape_pipe(n.bg_hex)}|${escape_pipe(n.border_hex)}|${escape_pipe(n.text_hex)}|${fmt_f32_1(n.font_pt)}|${n.font_weight}|${n.align_mode}|${n.justify_mode}|${escape_pipe(n.text)}|${escape_pipe(n.action_msg)}|${n.route_idx}|$vis|${fmt_f32_1(n.x_pt)}|${fmt_f32_1(n.y_pt)}|$fp\n")
     }
 
     let ns = sanitize_ident(doc.app_ns, "bigma_app")
@@ -516,11 +517,17 @@ pub fn import_blood(path: str, src: str) -> BigmaDoc {
                     if nid >= max_id {
                         max_id = nid + 1u64
                     }
+                    let x_pt_v: f32 = if parts.len() >= 27u64 { parse_f32_or(parts[24], 0.0) } else if nid == 1u64 { 44.0 } else { 0.0 }
+                    let y_pt_v: f32 = if parts.len() >= 27u64 { parse_f32_or(parts[25], 0.0) } else if nid == 1u64 { 28.0 } else { 0.0 }
+                    let fp_v: bool = if parts.len() >= 27u64 { parts[26] == "1" } else { nid == 1u64 }
                     let nd = Node {
                         id: nid
                         parent_id: parse_u64_or(parts[2], 0u64)
                         kind: node_kind_from_tag(parts[3])
                         name: parts[4].clone()
+                        x_pt: x_pt_v
+                        y_pt: y_pt_v
+                        free_pos: fp_v
                         w_mode: size_mode_from_tag(parts[5])
                         w_pt: parse_f32_or(parts[6], 120.0)
                         h_mode: size_mode_from_tag(parts[7])

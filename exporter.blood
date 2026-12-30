@@ -212,6 +212,10 @@ priv fn render_artboard_rgba(doc: BigmaDoc, scale_u8: u8) -> Option<image.Image>
         return .None
     }
     defer sh.close()
+    let _ = sh.font(FACE_GEO_REG, "assets/fonts/Geologica.ttf", 0u8)
+    let _ = sh.font(FACE_GEO_MED, "assets/fonts/Geologica.ttf", 1u8)
+    let _ = sh.font(FACE_GEO_SEMI, "assets/fonts/Geologica.ttf", 2u8)
+    let _ = sh.font(FACE_GEO_BOLD, "assets/fonts/Geologica.ttf", 3u8)
 
     let snap = CleanExportSnap { doc: doc.clone(), scale: sc }
     let scene = ui.Scene.open<u64>(256u64, out_w, out_h)
@@ -356,11 +360,7 @@ pub fn generate_svg_string(doc: BigmaDoc) -> str {
 
                 if !(node_is_container(n.kind)) && !(n.kind is .Divider) && !n.text.is_empty() {
                     let ink = if n.text_hex.trim().is_empty() || n.text_hex == "none" { "#EFEDE7" } else { n.text_hex.clone() }
-                    let fam = if n.font_weight == 4u8 {
-                        "IBM Plex Mono, Consolas, monospace"
-                    } else {
-                        "Inter, Segoe UI, system-ui, sans-serif"
-                    }
+                    let fam = "Geologica, sans-serif"
                     let fwt = if n.font_weight == 3u8 {
                         "700"
                     } else if n.font_weight == 2u8 || n.font_weight == 1u8 {
@@ -474,11 +474,11 @@ pub fn generate_web_bundle_html(doc: BigmaDoc, wasm_filename: str) -> str {
     html.push("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/>\n")
     html.push("<title>${xml_escape(doc.window_title)} — Built with Bigma &amp; Blood WebAssembly</title>\n")
     html.push("<style>\n")
-    html.push(":root{--bs-ground:#0a0a0a;--bs-red:#dc1f3a;--bs-panel:#131211;--bs-border:#343230;--bs-stone:#a8a195;--bs-gold:#d1bc8c;}\n")
-    html.push("*{box-sizing:border-box;}body{margin:0;min-height:100vh;background:var(--bs-ground);color:#efede7;font-family:'IBM Plex Mono',Consolas,monospace;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:32px;gap:18px;}\n")
-    html.push(".bigma-bar{display:flex;align-items:center;justify-content:space-between;width:680px;max-width:100%;padding:8px 14px;background:var(--bs-panel);border:1px solid var(--bs-border);font-size:12px;color:var(--bs-stone);}\n")
-    html.push(".bigma-pill{color:#fff;background:var(--bs-red);padding:2px 8px;font-weight:700;font-size:11px;}\n")
-    html.push("#bigma-log{width:680px;max-width:100%;padding:10px 14px;background:#0f0e0d;border:1px solid var(--bs-border);color:var(--bs-gold);font-size:12px;}\n")
+    html.push(":root{--bg:#000000;--surface:#0d0d0d;--raised:#141414;--accent:#ff6b63;--text:#ffffff;--ok:#80ffa0;--warn:#ffd166;--danger:#ff9992;--border:#242424;}\n")
+    html.push("*{box-sizing:border-box;}body{margin:0;min-height:100vh;background:var(--bg);color:var(--text);font-family:'Geologica',sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:32px;gap:18px;}\n")
+    html.push(".bigma-bar{display:flex;align-items:center;justify-content:space-between;width:680px;max-width:100%;padding:8px 14px;background:var(--surface);border:1px solid var(--border);font-size:12px;color:#a3a3a3;border-radius:6px;}\n")
+    html.push(".bigma-pill{color:#000;background:var(--accent);padding:2px 8px;font-weight:700;font-size:11px;border-radius:4px;}\n")
+    html.push("#bigma-log{width:680px;max-width:100%;padding:10px 14px;background:var(--surface);border:1px solid var(--border);color:var(--ok);font-size:12px;border-radius:6px;}\n")
     html.push("</style>\n</head>\n<body>\n")
     html.push("<div class=\"bigma-bar\"><span>${xml_escape(doc.file_name)} &middot; ui.web + http.Api + bsqlite</span><span class=\"bigma-pill\" id=\"wasm-state\">WASM + HTML LIVE</span></div>\n")
     if !doc.nodes.is_empty() {

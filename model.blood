@@ -72,11 +72,20 @@ pub struct ApiRoute {
     pub summary: str
 }
 
+/// Single-family Geologica user font face slots registered via `Window.font`.
+pub const FACE_GEO_REG: u8 = 16u8
+pub const FACE_GEO_MED: u8 = 17u8
+pub const FACE_GEO_SEMI: u8 = 18u8
+pub const FACE_GEO_BOLD: u8 = 19u8
+
 pub struct Node {
     pub id: u64
     pub parent_id: u64
     pub name: str
     pub kind: NodeKind
+    pub x_pt: f32 = 0.0
+    pub y_pt: f32 = 0.0
+    pub free_pos: bool = false
     pub w_mode: SizeMode
     pub w_pt: f32
     pub h_mode: SizeMode
@@ -324,6 +333,9 @@ pub fn make_node(
         parent_id
         name: name.clone()
         kind
+        x_pt: 0.0
+        y_pt: 0.0
+        free_pos: false
         w_mode
         w_pt
         h_mode
@@ -347,27 +359,31 @@ pub fn make_node(
     }
 }
 
-/// Default showcase document on launch: Blood Dispatch Desk styled in the official
-/// `blood-lang.org` warm ink-black (`#0C0C0C` / `#131211`), stone (`#343230` / `#A8A195`),
-/// sand-gold (`#D1BC8C`), and signature Blood Crimson (`#DC1F3A`).
+/// Default showcase document styled in the High Contrast Dark palette
+/// (`#000000` bg, `#0d0d0d` surface, `#141414` raised, `#ff6b63` accent,
+/// `#ffffff` text, `#80ffa0` ok, `#ffd166` warn, `#ff9992` danger).
 pub fn default_showcase_doc() -> BigmaDoc {
     let nodes: Vec<Node> = []
 
     // 1: Root Window Frame
-    nodes.push(make_node(
+    let root = make_node(
         1u64, 0u64, "Desktop — OrderDesk", .Frame,
         .Fixed, 680.0, .Fixed, 440.0,
-        14.0, 20.0, 6.0, 1.0,
-        "#0C0C0C", "#343230", "#EFEDE7",
+        14.0, 20.0, 8.0, 1.0,
+        "#0d0d0d", "#242424", "#ffffff",
         13.0, 0u8, "", "", -1,
-    ))
+    )
+    root.x_pt = 44.0
+    root.y_pt = 28.0
+    root.free_pos = true
+    nodes.push(move root)
 
     // 2: Top Header Bar
     let hdr = make_node(
         2u64, 1u64, "Header Bar", .Row,
         .Fill, 0.0, .Hug, 0.0,
         10.0, 0.0, 0.0, 0.0,
-        "none", "none", "#EFEDE7",
+        "none", "none", "#ffffff",
         13.0, 1u8, "", "", -1,
     )
     hdr.align_mode = 1u8
@@ -378,24 +394,24 @@ pub fn default_showcase_doc() -> BigmaDoc {
         3u64, 2u64, "App Title", .Text,
         .Hug, 0.0, .Hug, 0.0,
         0.0, 0.0, 0.0, 0.0,
-        "none", "none", "#FFFFFF",
+        "none", "none", "#ffffff",
         18.0, 3u8, "Blood Dispatch Desk", "", -1,
     ))
 
     nodes.push(make_node(
         4u64, 2u64, "Live Status Badge", .Badge,
         .Hug, 0.0, .Fixed, 24.0,
-        0.0, 8.0, 3.0, 1.0,
-        "#1E1A13", "#5C4F35", "#D1BC8C",
-        11.0, 4u8, "bsqlite + http.Api LIVE", "", -1,
+        0.0, 8.0, 6.0, 1.0,
+        "#0a1c0f", "#245430", "#80ffa0",
+        11.0, 2u8, "bsqlite + http.Api live", "", -1,
     ))
 
     // 5: Quick Create Composer Card
     let composer = make_node(
         5u64, 1u64, "Create Order Card", .Card,
         .Fill, 0.0, .Hug, 0.0,
-        10.0, 14.0, 4.0, 1.0,
-        "#131211", "#343230", "#EFEDE7",
+        10.0, 14.0, 8.0, 1.0,
+        "#141414", "#242424", "#ffffff",
         13.0, 0u8, "", "", -1,
     )
     nodes.push(move composer)
@@ -404,15 +420,15 @@ pub fn default_showcase_doc() -> BigmaDoc {
         6u64, 5u64, "Section Caption", .Text,
         .Hug, 0.0, .Hug, 0.0,
         0.0, 0.0, 0.0, 0.0,
-        "none", "none", "#A8A195",
-        11.0, 4u8, "NEW SHIPMENT  ·  WIRED TO POST /orders", "", -1,
+        "none", "none", "#a3a3a3",
+        11.5, 1u8, "New shipment  ->  POST /orders", "", -1,
     ))
 
     let form_row = make_node(
         7u64, 5u64, "Composer Input Row", .Row,
         .Fill, 0.0, .Hug, 0.0,
         10.0, 0.0, 0.0, 0.0,
-        "none", "none", "#EFEDE7",
+        "none", "none", "#ffffff",
         13.0, 0u8, "", "", -1,
     )
     form_row.align_mode = 1u8
@@ -421,16 +437,16 @@ pub fn default_showcase_doc() -> BigmaDoc {
     nodes.push(make_node(
         8u64, 7u64, "Customer Input", .Field,
         .Fill, 260.0, .Fixed, 34.0,
-        0.0, 10.0, 3.0, 1.0,
-        "#0A0A0A", "#343230", "#E3E1DD",
-        12.5, 4u8, "Blackberry 1200 kg -> Warehouse #777", "", -1,
+        0.0, 10.0, 6.0, 1.0,
+        "#000000", "#242424", "#ffffff",
+        12.5, 0u8, "Blackberry 1200 kg -> Warehouse #777", "", -1,
     ))
 
     nodes.push(make_node(
         9u64, 7u64, "Submit Order Btn", .Button,
         .Fixed, 148.0, .Fixed, 34.0,
-        0.0, 12.0, 3.0, 0.0,
-        "#DC1F3A", "#FF4258", "#FFFFFF",
+        0.0, 12.0, 6.0, 0.0,
+        "#ff6b63", "#ff9992", "#000000",
         12.5, 2u8, "Create Order", "CreateOrder", 1,
     ))
 
@@ -439,7 +455,7 @@ pub fn default_showcase_doc() -> BigmaDoc {
         10u64, 1u64, "Telemetry Row", .Row,
         .Fill, 0.0, .Hug, 0.0,
         12.0, 0.0, 0.0, 0.0,
-        "none", "none", "#EFEDE7",
+        "none", "none", "#ffffff",
         13.0, 0u8, "", "", -1,
     )
     nodes.push(move metrics_row)
@@ -447,44 +463,44 @@ pub fn default_showcase_doc() -> BigmaDoc {
     nodes.push(make_node(
         11u64, 10u64, "KPI Active Card", .Card,
         .Fill, 0.0, .Hug, 0.0,
-        4.0, 12.0, 4.0, 1.0,
-        "#131211", "#343230", "#EFEDE7",
+        4.0, 12.0, 8.0, 1.0,
+        "#141414", "#242424", "#ffffff",
         13.0, 0u8, "", "", -1,
     ))
     nodes.push(make_node(
         12u64, 11u64, "KPI Label 1", .Text,
         .Hug, 0.0, .Hug, 0.0,
         0.0, 0.0, 0.0, 0.0,
-        "none", "none", "#A8A195",
-        10.5, 4u8, "QUEUED ORDERS (BSQLITE)", "", -1,
+        "none", "none", "#a3a3a3",
+        11.0, 1u8, "Queued orders (bsqlite)", "", -1,
     ))
     nodes.push(make_node(
         13u64, 11u64, "KPI Value 1", .Text,
         .Hug, 0.0, .Hug, 0.0,
         0.0, 0.0, 0.0, 0.0,
-        "none", "none", "#FFFFFF",
+        "none", "none", "#ffffff",
         22.0, 3u8, "24 orders", "", -1,
     ))
 
     nodes.push(make_node(
         14u64, 10u64, "KPI Latency Card", .Card,
         .Fill, 0.0, .Hug, 0.0,
-        4.0, 12.0, 4.0, 1.0,
-        "#131211", "#343230", "#EFEDE7",
+        4.0, 12.0, 8.0, 1.0,
+        "#141414", "#242424", "#ffffff",
         13.0, 0u8, "", "", -1,
     ))
     nodes.push(make_node(
         15u64, 14u64, "KPI Label 2", .Text,
         .Hug, 0.0, .Hug, 0.0,
         0.0, 0.0, 0.0, 0.0,
-        "none", "none", "#A8A195",
-        10.5, 4u8, "LOOPBACK CHECK TIME", "", -1,
+        "none", "none", "#a3a3a3",
+        11.0, 1u8, "Loopback check time", "", -1,
     ))
     nodes.push(make_node(
         16u64, 14u64, "KPI Value 2", .Text,
         .Hug, 0.0, .Hug, 0.0,
         0.0, 0.0, 0.0, 0.0,
-        "none", "none", "#D1BC8C",
+        "none", "none", "#ffd166",
         22.0, 3u8, "0.20 s", "", -1,
     ))
 
@@ -492,8 +508,8 @@ pub fn default_showcase_doc() -> BigmaDoc {
     let list_card = make_node(
         17u64, 1u64, "Orders SQL Table Card", .Card,
         .Fill, 0.0, .Fill, 0.0,
-        8.0, 14.0, 4.0, 1.0,
-        "#131211", "#343230", "#EFEDE7",
+        8.0, 14.0, 8.0, 1.0,
+        "#141414", "#242424", "#ffffff",
         13.0, 0u8, "", "", -1,
     )
     nodes.push(move list_card)
@@ -502,7 +518,7 @@ pub fn default_showcase_doc() -> BigmaDoc {
         18u64, 17u64, "Table Toolbar", .Row,
         .Fill, 0.0, .Hug, 0.0,
         8.0, 0.0, 0.0, 0.0,
-        "none", "none", "#EFEDE7",
+        "none", "none", "#ffffff",
         12.0, 1u8, "", "", -1,
     )
     list_hdr.align_mode = 1u8
@@ -513,32 +529,32 @@ pub fn default_showcase_doc() -> BigmaDoc {
         19u64, 18u64, "Table Heading", .Text,
         .Hug, 0.0, .Hug, 0.0,
         0.0, 0.0, 0.0, 0.0,
-        "none", "none", "#E3E1DD",
-        12.5, 2u8, "Recent Rows from orders (bsqlite)", "", -1,
+        "none", "none", "#ffffff",
+        12.5, 2u8, "Recent rows from orders", "", -1,
     ))
 
     nodes.push(make_node(
         20u64, 18u64, "Sync GET Btn", .Button,
         .Fixed, 138.0, .Fixed, 26.0,
-        0.0, 8.0, 3.0, 1.0,
-        "#191816", "#343230", "#EFEDE7",
-        11.0, 4u8, "Sync GET /orders", "SyncOrders", 0,
+        0.0, 8.0, 6.0, 1.0,
+        "#0d0d0d", "#242424", "#ffffff",
+        11.0, 1u8, "Sync GET /orders", "SyncOrders", 0,
     ))
 
     nodes.push(make_node(
         21u64, 17u64, "Row #1042", .Text,
         .Fill, 0.0, .Hug, 0.0,
         0.0, 0.0, 0.0, 0.0,
-        "none", "none", "#A8A195",
-        12.0, 4u8, "#1042  |  Acme ColdChain   |  1,200 kg  |  LOCKED", "", -1,
+        "none", "none", "#80ffa0",
+        12.0, 0u8, "#1042   Acme ColdChain    1,200 kg   LOCKED", "", -1,
     ))
 
     nodes.push(make_node(
         22u64, 17u64, "Row #1043", .Text,
         .Fill, 0.0, .Hug, 0.0,
         0.0, 0.0, 0.0, 0.0,
-        "none", "none", "#A8A195",
-        12.0, 4u8, "#1043  |  Beacon Logistics |    400 kg  |  SYNCED", "", -1,
+        "none", "none", "#a3a3a3",
+        12.0, 0u8, "#1043   Beacon Logistics    400 kg   SYNCED", "", -1,
     ))
 
     let db_fields: Vec<DbField> = [

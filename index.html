@@ -4,15 +4,22 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Bigma — Visual Full-Stack Blood Builder</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Geologica:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <style>
     :root {
       color-scheme: dark;
-      --bg: #0a0a0a;
-      --panel: #121110;
-      --line: #282624;
-      --ink: #efede7;
-      --muted: #9e9a92;
-      --blood: #dc1f3a;
+      --bg: #000000;
+      --surface: #0d0d0d;
+      --raised: #141414;
+      --line: #242424;
+      --ink: #ffffff;
+      --muted: #a3a3a3;
+      --accent: #ff6b63;
+      --ok: #80ffa0;
+      --warn: #ffd166;
+      --danger: #ff9992;
     }
     * { box-sizing: border-box; }
     html, body {
@@ -22,7 +29,7 @@
       height: 100%;
       background: var(--bg);
       color: var(--ink);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      font-family: "Geologica", sans-serif;
       overflow: hidden;
     }
     header {
@@ -35,7 +42,7 @@
       align-items: center;
       justify-content: space-between;
       padding: 0 12px;
-      background: var(--panel);
+      background: var(--surface);
       border-bottom: 1px solid var(--line);
       font-size: 12px;
       z-index: 20;
@@ -93,11 +100,11 @@
       transform: translate(-50%, -50%);
       max-width: 560px;
       padding: 16px 20px;
-      background: #1b1113;
-      border: 1px solid var(--blood);
+      background: var(--surface);
+      border: 1px solid var(--danger);
       border-radius: 8px;
       color: var(--ink);
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-family: "Geologica", sans-serif;
       font-size: 12px;
       white-space: pre-wrap;
       z-index: 50;

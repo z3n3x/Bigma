@@ -1,6 +1,7 @@
-/// Figma-accurate single-screen constructor UI for Bigma (`pkg/ui` native GPU),
-/// styled 100% in the official `https://blood-lang.org/` warm ink-black & `#DC1F3A` crimson palette,
-/// full English interface, with multi-format Export modal (`.blood`, `.exe`, `Web/Wasm`, `PNG`, `WebP`, `JPG`, `BMP`, `SVG`).
+/// OpenPencil-inspired, No-Slop High-Contrast Dark editor UI for Bigma (`pkg/ui` native GPU).
+/// Palette: `#000000` bg, `#0d0d0d` surface, `#141414` raised, `#ff6b63` accent,
+/// `#ffffff` text, `#80ffa0` ok, `#ffd166` warn, `#ff9992` danger.
+/// Single typography family: Geologica (user face slots `FACE_GEO_REG..FACE_GEO_BOLD`).
 namespace bigma
 
 @derive(Copy, Eq, Show)
@@ -11,7 +12,7 @@ pub enum PendingIo {
     QuickSaveBlood
 }
 
-@derive(Eq, Show)
+@derive(Eq)
 pub enum Msg {
     Noop
     Quit
@@ -28,6 +29,7 @@ pub enum Msg {
     SetLeftTab(LeftTab)
     SetRightTab(RightTab)
     TogglePreview
+    SetPreviewMode(bool)
     ZoomDelta(i64)
     ZoomReset
     SelectNode(u64)
@@ -36,6 +38,13 @@ pub enum Msg {
     DuplicateSelected
     DeleteSelected
     MoveSelected(i64)
+    // Direct canvas manipulation & resizable sidebars
+    NodeDrag(u64, u8, ui.DragEvent)
+    ResizeLeftPanel(ui.DragEvent)
+    ResizeRightPanel(ui.DragEvent)
+    ToggleNodeFreePos
+    AdjustNodeX(f32)
+    AdjustNodeY(f32)
     // Inspector edits on selected node
     EditNodeName(str)
     EditNodeText(str)
@@ -92,6 +101,18 @@ pub struct AppState {
     pub preview_input: str
     pub preview_calls: u64
     pub preview_log: Vec<str>
+    // Resizable sidebar dimensions
+    pub left_panel_w: f32 = 248.0
+    pub right_panel_w: f32 = 288.0
+    // Drag / 8-handle resize session state
+    pub drag_active: bool = false
+    pub drag_node_id: u64 = 0u64
+    pub drag_handle: u8 = 0u8
+    pub drag_start_x: f32 = 0.0
+    pub drag_start_y: f32 = 0.0
+    pub drag_start_w: f32 = 0.0
+    pub drag_start_h: f32 = 0.0
+    pub splitter_start_w: f32 = 0.0
 }
 
 pub fn initial_state() -> AppState {
@@ -108,39 +129,57 @@ pub fn initial_state() -> AppState {
         pending_io: .None
         zoom_pct: 100u64
         dirty: false
-        toast: "Drop any .blood file onto canvas, or click Open .blood"
+        toast: "Open or drop .blood, .fig, .pen, or .sketch files"
         toast_ok: true
         preview_input: "Blackberry 1200 kg -> Warehouse #777"
         preview_calls: 24u64
         preview_log: [
-            "#1042  |  Acme ColdChain   |  1,200 kg  |  LOCKED",
-            "#1043  |  Beacon Logistics |    400 kg  |  SYNCED",
+            "#1042   Acme ColdChain    1,200 kg   LOCKED",
+            "#1043   Beacon Logistics    400 kg   SYNCED",
         ]
     }
 }
 
-// ---- Official https://blood-lang.org/ Palette (`landing.css`, `home-preview.css`, `Ui.css`, `Source.css`) ----
-priv fn col_canvas_bg() -> ui.Color { ui.Color.srgb(10u8, 10u8, 10u8, 1.0) }        // --bs-ground: #0A0A0A
-priv fn col_ruler_bg() -> ui.Color { ui.Color.srgb(14u8, 13u8, 12u8, 1.0) }         // #0E0D0C
-priv fn col_panel_bg() -> ui.Color { ui.Color.srgb(19u8, 18u8, 17u8, 1.0) }         // #131211 (home-preview.css)
-priv fn col_input_bg() -> ui.Color { ui.Color.srgb(12u8, 12u8, 12u8, 1.0) }         // #0C0C0C (Ui.css)
-priv fn col_pill_bg() -> ui.Color { ui.Color.srgb(26u8, 24u8, 22u8, 1.0) }          // #1A1816 (Ui.css)
-priv fn col_pill_hover() -> ui.Color { ui.Color.srgb(38u8, 35u8, 32u8, 1.0) }       // #262320
-priv fn col_border() -> ui.Color { ui.Color.srgb(52u8, 50u8, 48u8, 1.0) }           // #343230 (home-preview.css)
-priv fn col_border_hi() -> ui.Color { ui.Color.srgb(90u8, 86u8, 80u8, 1.0) }        // #5A5650 (hover hairline)
-priv fn col_divider() -> ui.Color { ui.Color.srgb(35u8, 33u8, 30u8, 1.0) }          // #23211E (Ui.css)
-priv fn col_text_hi() -> ui.Color { ui.Color.srgb(239u8, 237u8, 231u8, 1.0) }       // #EFEDE7 (Derives.css / Source.css)
-priv fn col_text_white() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 1.0) }    // #FFFFFF
-priv fn col_text_mid() -> ui.Color { ui.Color.srgb(168u8, 161u8, 149u8, 1.0) }      // #A8A195 (.tk-t warm stone)
-priv fn col_text_dim() -> ui.Color { ui.Color.srgb(112u8, 112u8, 112u8, 1.0) }      // #707070 (--bs-cli-dim)
-priv fn col_crimson() -> ui.Color { ui.Color.srgb(220u8, 31u8, 58u8, 1.0) }         // --bs-red: #DC1F3A (blood.svg)
-priv fn col_crimson_hv() -> ui.Color { ui.Color.srgb(232u8, 50u8, 76u8, 1.0) }      // #E8324C (landing.css)
-priv fn col_crimson_bright() -> ui.Color { ui.Color.srgb(255u8, 66u8, 88u8, 1.0) }  // #FF4258 (home-preview.css)
-priv fn col_crimson_pr() -> ui.Color { ui.Color.srgb(184u8, 22u8, 46u8, 1.0) }      // #B8162E (landing.css)
-priv fn col_sel_row() -> ui.Color { ui.Color.srgb(44u8, 15u8, 21u8, 1.0) }          // Warm crimson wash
-priv fn col_gold() -> ui.Color { ui.Color.srgb(209u8, 188u8, 140u8, 1.0) }          // #D1BC8C (.tk-s / .tk-n sand gold)
-priv fn col_gold_bg() -> ui.Color { ui.Color.srgb(32u8, 27u8, 19u8, 1.0) }          // #201B13
-priv fn col_gold_bd() -> ui.Color { ui.Color.srgb(92u8, 79u8, 53u8, 1.0) }          // #5C4F35
+// ---- High Contrast Dark Palette ----
+priv fn col_bg() -> ui.Color { ui.Color.srgb(0u8, 0u8, 0u8, 1.0) }                 // #000000
+priv fn col_surface() -> ui.Color { ui.Color.srgb(13u8, 13u8, 13u8, 1.0) }        // #0d0d0d
+priv fn col_raised() -> ui.Color { ui.Color.srgb(20u8, 20u8, 20u8, 1.0) }         // #141414
+priv fn col_raised_hover() -> ui.Color { ui.Color.srgb(29u8, 29u8, 29u8, 1.0) }   // #1d1d1d
+priv fn col_accent() -> ui.Color { ui.Color.srgb(255u8, 107u8, 99u8, 1.0) }       // #ff6b63
+priv fn col_accent_hv() -> ui.Color { ui.Color.srgb(255u8, 128u8, 120u8, 1.0) }   // #ff8078
+priv fn col_accent_pr() -> ui.Color { ui.Color.srgb(224u8, 86u8, 79u8, 1.0) }     // #e0564f
+priv fn col_text() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 1.0) }        // #ffffff
+priv fn col_text_muted() -> ui.Color { ui.Color.srgb(163u8, 163u8, 163u8, 1.0) }  // #a3a3a3
+priv fn col_text_dim() -> ui.Color { ui.Color.srgb(102u8, 102u8, 102u8, 1.0) }    // #666666
+priv fn col_ok() -> ui.Color { ui.Color.srgb(128u8, 255u8, 160u8, 1.0) }          // #80ffa0
+priv fn col_warn() -> ui.Color { ui.Color.srgb(255u8, 209u8, 102u8, 1.0) }        // #ffd166
+priv fn col_warn_bg() -> ui.Color { ui.Color.srgb(30u8, 24u8, 10u8, 1.0) }
+priv fn col_warn_bd() -> ui.Color { ui.Color.srgb(84u8, 66u8, 24u8, 1.0) }
+priv fn col_danger() -> ui.Color { ui.Color.srgb(255u8, 153u8, 146u8, 1.0) }      // #ff9992
+priv fn col_border() -> ui.Color { ui.Color.srgb(36u8, 36u8, 36u8, 1.0) }         // #242424
+priv fn col_border_hi() -> ui.Color { ui.Color.srgb(58u8, 58u8, 58u8, 1.0) }      // #3a3a3a
+priv fn col_sel_bg() -> ui.Color { ui.Color.srgb(36u8, 18u8, 18u8, 1.0) }         // #241212
+
+// ---- Single Font Family: Geologica ----
+priv fn geo_font(pt: f32, weight: u8) -> ui.Font {
+    let face = match weight {
+        1u8 => FACE_GEO_MED
+        2u8 => FACE_GEO_SEMI
+        3u8 => FACE_GEO_BOLD
+        _ => FACE_GEO_REG
+    }
+    ui.Font.sized(pt, face)
+}
+
+priv fn geo_font_aligned(pt: f32, weight: u8, align: ui.TextAlign) -> ui.Font {
+    let face = match weight {
+        1u8 => FACE_GEO_MED
+        2u8 => FACE_GEO_SEMI
+        3u8 => FACE_GEO_BOLD
+        _ => FACE_GEO_REG
+    }
+    ui.Font.aligned(pt, face, align)
+}
 
 priv fn fmt_whole(v: f32) -> str {
     let i = if v < 0.0 { 0u64 } else { (v + 0.5).to_u64() }
@@ -148,17 +187,14 @@ priv fn fmt_whole(v: f32) -> str {
 }
 
 priv fn paint_bigma_logo(mut c: ui.canvas.Ctx) {
-    // Blood crimson droplet + Figma-inspired geometric nodes in official blood-lang.org inks
-    let crimson = col_crimson()
-    let bright = col_crimson_bright()
-    let gold = col_gold()
-    let bone = col_text_hi()
-
-    c.line(ui.canvas.Pt.new(9.5, 6.5), ui.canvas.Pt.new(13.0, 6.5), ui.canvas.StrokeStyle { width: 5.2, ink: crimson, caps: ui.CAP_ROUND })
-    c.line(ui.canvas.Pt.new(15.0, 6.5), ui.canvas.Pt.new(17.5, 6.5), ui.canvas.StrokeStyle { width: 5.2, ink: bright, caps: ui.CAP_ROUND })
-    c.line(ui.canvas.Pt.new(9.5, 12.5), ui.canvas.Pt.new(13.0, 12.5), ui.canvas.StrokeStyle { width: 5.2, ink: crimson, caps: ui.CAP_ROUND })
-    c.line(ui.canvas.Pt.new(16.5, 12.5), ui.canvas.Pt.new(16.6, 12.5), ui.canvas.StrokeStyle { width: 5.2, ink: gold, caps: ui.CAP_ROUND })
-    c.line(ui.canvas.Pt.new(9.5, 18.5), ui.canvas.Pt.new(11.0, 18.5), ui.canvas.StrokeStyle { width: 5.2, ink: bone, caps: ui.CAP_ROUND })
+    let accent = col_accent()
+    let white = col_text()
+    let warn = col_warn()
+    c.line(ui.canvas.Pt.new(5.0, 5.0), ui.canvas.Pt.new(10.0, 5.0), ui.canvas.StrokeStyle { width: 4.0, ink: accent, caps: ui.CAP_ROUND })
+    c.line(ui.canvas.Pt.new(13.0, 5.0), ui.canvas.Pt.new(16.0, 5.0), ui.canvas.StrokeStyle { width: 4.0, ink: white, caps: ui.CAP_ROUND })
+    c.line(ui.canvas.Pt.new(5.0, 11.0), ui.canvas.Pt.new(10.0, 11.0), ui.canvas.StrokeStyle { width: 4.0, ink: accent, caps: ui.CAP_ROUND })
+    c.line(ui.canvas.Pt.new(14.5, 11.0), ui.canvas.Pt.new(14.6, 11.0), ui.canvas.StrokeStyle { width: 4.0, ink: warn, caps: ui.CAP_ROUND })
+    c.line(ui.canvas.Pt.new(5.0, 17.0), ui.canvas.Pt.new(8.5, 17.0), ui.canvas.StrokeStyle { width: 4.0, ink: white, caps: ui.CAP_ROUND })
 }
 
 priv fn paint_tool_icon(kind: ToolKind, ink: ui.Color, mut c: ui.canvas.Ctx) {
@@ -200,265 +236,265 @@ priv fn paint_tool_icon(kind: ToolKind, ink: ui.Color, mut c: ui.canvas.Ctx) {
             c.line(ui.canvas.Pt.new(7.0, 8.0), ui.canvas.Pt.new(7.0, 12.0), st)
         }
         .Endpoint => {
-            c.line(ui.canvas.Pt.new(11.5, 3.5), ui.canvas.Pt.new(6.0, 10.5), st)
-            c.line(ui.canvas.Pt.new(6.0, 10.5), ui.canvas.Pt.new(11.0, 10.5), st)
-            c.line(ui.canvas.Pt.new(11.0, 10.5), ui.canvas.Pt.new(8.5, 16.5), st)
+            c.line(ui.canvas.Pt.new(10.0, 4.0), ui.canvas.Pt.new(16.0, 10.0), st)
+            c.line(ui.canvas.Pt.new(16.0, 10.0), ui.canvas.Pt.new(10.0, 16.0), st)
+            c.line(ui.canvas.Pt.new(10.0, 16.0), ui.canvas.Pt.new(4.0, 10.0), st)
+            c.line(ui.canvas.Pt.new(4.0, 10.0), ui.canvas.Pt.new(10.0, 4.0), st)
         }
     }
 }
 
-priv fn draw_tool_btn(s: AppState, mut v: ui.View<Msg>, key: str, kind: ToolKind, msg: Msg) {
+priv fn draw_dock_tool(s: AppState, mut v: ui.View<Msg>, key: str, kind: ToolKind, label: str, msg: Msg) {
     let active = s.tool == kind
     let st = v.style(ui.Style {
-        radius: 4.0
-        bg: if active { .Some(col_crimson()) } else { .None }
-        hover_bg: .Some(if active { col_crimson_hv() } else { col_pill_bg() })
-        pressed_bg: .Some(col_crimson_pr())
+        radius: 6.0
+        bg: if active { .Some(col_accent()) } else { .None }
+        hover_bg: .Some(if active { col_accent_hv() } else { col_raised_hover() })
+        pressed_bg: .Some(col_accent_pr())
     })
-    let ink = if active { col_text_white() } else { col_text_hi() }
-    v.row(key, ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center, style: st }) { mut v =>
+    let ink = if active { col_bg() } else { col_text() }
+    let lbl_st = v.style(ui.Style {
+        color: .Some(if active { col_bg() } else { col_text_muted() })
+        font: geo_font(10.5, if active { 2u8 } else { 1u8 })
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, gap: 4.0, align: .Center, justify: .Center, pad: ui.Insets.xy(8.0, 0.0), style: st }) { mut v =>
         v.on_click(msg.clone())
-        v.canvas_static("ic", ui.Size { w: 20.0, h: 20.0 }) { mut c =>
+        v.canvas_static("ic", ui.Size { w: 18.0, h: 18.0 }) { mut c =>
             paint_tool_icon(kind, ink, mut c)
         }
+        v.text("lb", label, lbl_st)
     }
 }
 
-// ---- 1. TOP FIGMA TOOLBAR (Blood Ink & Crimson Theme) ----
+// ---- 1. TOP BAR (36pt, OpenPencil / No Slop UI) ----
 priv fn draw_top_bar(s: AppState, mut v: ui.View<Msg>) {
     let bar_st = v.style(ui.Style {
-        bg: .Some(col_panel_bg())
-        pad: ui.Insets.xy(10.0, 5.0)
+        bg: .Some(col_surface())
+        pad: ui.Insets.xy(12.0, 0.0)
     })
-    v.row("topbar", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, align: .Center, justify: .SpaceBetween, style: bar_st }) { mut v =>
-        // Left Figma tool cluster
-        v.row("left_tools", ui.Box { w: .Hug, h: .Fill, gap: 4.0, align: .Center }) { mut v =>
+    v.row("topbar", ui.Box { w: .Fill, h: .Fixed { pt: 38.0 }, align: .Center, justify: .SpaceBetween, style: bar_st }) { mut v =>
+        // Left: mark, Open, file name, dirty dot
+        v.row("left_tools", ui.Box { w: .Hug, h: .Fill, gap: 10.0, align: .Center }) { mut v =>
             let logo_st = v.style(ui.Style {
-                radius: 4.0
-                hover_bg: .Some(col_pill_bg())
+                radius: 6.0
+                hover_bg: .Some(col_raised())
             })
-            v.row("logo_btn", ui.Box { w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center, style: logo_st }) { mut v =>
+            v.row("logo_btn", ui.Box { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center, style: logo_st }) { mut v =>
                 v.on_click(.RequestOpenExplorer)
-                v.canvas_static("logo_cv", ui.Size { w: 26.0, h: 24.0 }) { mut c =>
+                v.canvas_static("logo_cv", ui.Size { w: 22.0, h: 22.0 }) { mut c =>
                     paint_bigma_logo(mut c)
                 }
             }
 
-            draw_tool_btn(s, mut v, "t_move", .Move, .SetTool(.Move))
-            draw_tool_btn(s, mut v, "t_frame", .Frame, .AddNodeOfKind(.Card))
-            draw_tool_btn(s, mut v, "t_row", .Rect, .AddNodeOfKind(.Row))
-            draw_tool_btn(s, mut v, "t_text", .Text, .AddNodeOfKind(.Text))
-            draw_tool_btn(s, mut v, "t_btn", .Button, .AddNodeOfKind(.Button))
-            draw_tool_btn(s, mut v, "t_fld", .Field, .AddNodeOfKind(.Field))
-
-            v.spacer("sp_t", .Fixed { pt: 6.0 }, .Fixed { pt: 1.0 })
-
             let open_st = v.style(ui.Style {
-                radius: 3.0
+                radius: 6.0
                 border_w: 1.0
                 border: .Some(col_border())
                 hover_border: .Some(col_border_hi())
-                bg: .Some(col_pill_bg())
-                hover_bg: .Some(col_pill_hover())
-                color: .Some(col_text_hi())
-                font: ui.Font.aligned(11.5, ui.FACE_MEDIUM, .Center)
+                bg: .Some(col_raised())
+                hover_bg: .Some(col_raised_hover())
+                color: .Some(col_text())
+                font: geo_font_aligned(11.5, 1u8, .Center)
             })
-            v.button_box("open_btn", "Open .blood", .Fixed { pt: 92.0 }, .Fixed { pt: 26.0 }, open_st, .RequestOpenExplorer)
-        }
+            v.button_box("open_btn", "Open", .Fixed { pt: 66.0 }, .Fixed { pt: 26.0 }, open_st, .RequestOpenExplorer)
 
-        // Center document breadcrumb & full-stack badge
-        v.row("center_title", ui.Box { w: .Hug, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
-            let folder_st = v.style(ui.Style {
-                color: .Some(col_text_dim())
-                font: ui.Font.sized(12.0, ui.FACE_REGULAR)
-            })
-            v.text("crumb", "Bigma Drafts  /", folder_st)
-
-            let dirty_mark = if s.dirty { " *" } else { "" }
             let title_st = v.style(ui.Style {
-                color: .Some(col_text_white())
-                font: ui.Font.sized(12.5, ui.FACE_SEMIBOLD)
+                color: .Some(col_text())
+                font: geo_font(12.5, 2u8)
             })
-            v.text("doc_name", "${s.doc.file_name}$dirty_mark", title_st)
+            v.text("doc_name", s.doc.file_name, title_st)
 
-            let badge_st = v.style(ui.Style {
-                radius: 3.0
-                pad: ui.Insets.xy(7.0, 2.0)
-                bg: .Some(col_gold_bg())
-                border_w: 1.0
-                border: .Some(col_gold_bd())
-                color: .Some(col_gold())
-                font: ui.Font.sized(10.5, ui.FACE_MONO)
-            })
-            v.row("fs_pill", ui.Box { w: .Hug, h: .Fixed { pt: 20.0 }, align: .Center, style: badge_st }) { mut v =>
-                v.on_click(.SetRightTab(.Backend))
-                v.text("fs_lbl", "pkg/ui + http.Api + bsqlite", badge_st)
+            if s.dirty {
+                let dot_st = v.style(ui.Style { radius: 3.0, bg: .Some(col_warn()) })
+                v.rect("dirty_dot", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: dot_st })
             }
         }
 
-        // Right toolbar: Avatar, Live Preview, Zoom, and SIGNATURE BLOOD-CRIMSON EXPORT BUTTON!
+        // Center: clean segmented Design / Preview toggle
+        let seg_wrap = v.style(ui.Style {
+            radius: 6.0
+            border_w: 1.0
+            border: .Some(col_border())
+            bg: .Some(col_bg())
+            pad: ui.Insets.all(2.0)
+        })
+        v.row("mode_seg", ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, gap: 2.0, align: .Center, style: seg_wrap }) { mut v =>
+            let des_st = v.style(ui.Style {
+                radius: 4.0
+                bg: if !s.preview_mode { .Some(col_raised()) } else { .None }
+                hover_bg: .Some(col_raised_hover())
+                color: .Some(if !s.preview_mode { col_text() } else { col_text_muted() })
+                font: geo_font_aligned(11.5, if !s.preview_mode { 2u8 } else { 1u8 }, .Center)
+            })
+            let prv_st = v.style(ui.Style {
+                radius: 4.0
+                bg: if s.preview_mode { .Some(col_raised()) } else { .None }
+                hover_bg: .Some(col_raised_hover())
+                color: .Some(if s.preview_mode { col_ok() } else { col_text_muted() })
+                font: geo_font_aligned(11.5, if s.preview_mode { 2u8 } else { 1u8 }, .Center)
+            })
+            v.button_box("seg_design", "Design", .Fixed { pt: 68.0 }, .Fixed { pt: 22.0 }, des_st, .SetPreviewMode(false))
+            v.button_box("seg_preview", "Preview", .Fixed { pt: 70.0 }, .Fixed { pt: 22.0 }, prv_st, .SetPreviewMode(true))
+        }
+
+        // Right: Zoom stepper, Save, primary #ff6b63 Export CTA
         v.row("right_actions", ui.Box { w: .Hug, h: .Fill, gap: 8.0, align: .Center }) { mut v =>
-            let av_st = v.style(ui.Style {
-                radius: 12.0
-                bg: .Some(col_crimson())
-                color: .Some(col_text_white())
-                font: ui.Font.aligned(11.0, ui.FACE_BOLD, .Center)
-            })
-            v.row("avatar", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 24.0 }, align: .Center, justify: .Center, style: av_st }) { mut v =>
-                v.text("av_t", "B", av_st)
-            }
-
-            // Live Full-Stack Preview button
-            let prev_st = v.style(ui.Style {
-                radius: 3.0
-                border_w: 1.0
-                border: .Some(if s.preview_mode { col_crimson() } else { col_border() })
-                hover_border: .Some(col_border_hi())
-                bg: .Some(if s.preview_mode { col_sel_row() } else { col_pill_bg() })
-                hover_bg: .Some(if s.preview_mode { col_sel_row() } else { col_pill_hover() })
-                color: .Some(if s.preview_mode { col_crimson_bright() } else { col_text_hi() })
-                font: ui.Font.aligned(11.5, ui.FACE_MEDIUM, .Center)
-            })
-            let prev_lbl = if s.preview_mode { "Live: ON" } else { "Preview" }
-            v.button_box("preview_btn", prev_lbl, .Fixed { pt: 74.0 }, .Fixed { pt: 26.0 }, prev_st, .TogglePreview)
-
-            // Zoom cluster
             let zm_box_st = v.style(ui.Style {
-                radius: 3.0
+                radius: 6.0
                 border_w: 1.0
                 border: .Some(col_border())
-                bg: .Some(col_pill_bg())
+                bg: .Some(col_raised())
                 pad: ui.Insets.xy(2.0, 0.0)
             })
             let zm_btn_st = v.style(ui.Style {
-                radius: 2.0
-                hover_bg: .Some(col_pill_hover())
-                color: .Some(col_text_mid())
-                font: ui.Font.aligned(11.5, ui.FACE_MONO, .Center)
+                radius: 4.0
+                hover_bg: .Some(col_raised_hover())
+                color: .Some(col_text_muted())
+                font: geo_font_aligned(11.5, 1u8, .Center)
             })
             v.row("zoom_bar", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, gap: 2.0, align: .Center, style: zm_box_st }) { mut v =>
-                v.button_box("zm_out", "-", .Fixed { pt: 22.0 }, .Fixed { pt: 22.0 }, zm_btn_st, .ZoomDelta(-10))
-                v.button_box("zm_val", "${s.zoom_pct}%", .Fixed { pt: 46.0 }, .Fixed { pt: 22.0 }, zm_btn_st, .ZoomReset)
-                v.button_box("zm_in", "+", .Fixed { pt: 22.0 }, .Fixed { pt: 22.0 }, zm_btn_st, .ZoomDelta(10))
+                v.button_box("zm_out", "-", .Fixed { pt: 24.0 }, .Fixed { pt: 22.0 }, zm_btn_st, .ZoomDelta(-10))
+                v.button_box("zm_val", "${s.zoom_pct}%", .Fixed { pt: 60.0 }, .Fixed { pt: 22.0 }, zm_btn_st, .ZoomReset)
+                v.button_box("zm_in", "+", .Fixed { pt: 24.0 }, .Fixed { pt: 22.0 }, zm_btn_st, .ZoomDelta(10))
             }
 
-            // SIGNATURE BLOOD CRIMSON (#DC1F3A) EXPORT BUTTON IN TOP-RIGHT CORNER!
-            let export_st = v.style(ui.Style {
-                radius: 4.0
-                bg: .Some(col_crimson())
-                hover_bg: .Some(col_crimson_hv())
-                pressed_bg: .Some(col_crimson_pr())
-                color: .Some(col_text_white())
-                font: ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center)
+            let save_st = v.style(ui.Style {
+                radius: 6.0
+                border_w: 1.0
+                border: .Some(col_border())
+                hover_border: .Some(col_border_hi())
+                bg: .Some(col_raised())
+                hover_bg: .Some(col_raised_hover())
+                color: .Some(col_text())
+                font: geo_font_aligned(11.5, 1u8, .Center)
             })
-            v.button_box("export_btn", "Export", .Fixed { pt: 82.0 }, .Fixed { pt: 28.0 }, export_st, .ToggleExportModal)
+            v.button_box("save_btn", "Save", .Fixed { pt: 62.0 }, .Fixed { pt: 26.0 }, save_st, .RequestQuickSave)
+
+            let export_st = v.style(ui.Style {
+                radius: 6.0
+                bg: .Some(col_accent())
+                hover_bg: .Some(col_accent_hv())
+                pressed_bg: .Some(col_accent_pr())
+                color: .Some(col_bg())
+                font: geo_font_aligned(12.0, 3u8, .Center)
+            })
+            v.button_box("export_btn", "Export", .Fixed { pt: 78.0 }, .Fixed { pt: 26.0 }, export_st, .ToggleExportModal)
         }
     }
 }
 
-// ---- 2. LEFT FIGMA SIDEBAR (Layers / Assets + Pages) ----
+// ---- 2. RESIZABLE LEFT SIDEBAR (Layers / Assets + Pages) ----
 priv fn draw_left_sidebar(s: AppState, mut v: ui.View<Msg>) {
-    let side_st = v.style(ui.Style { bg: .Some(col_panel_bg()) })
-    let div_st = v.style(ui.Style { bg: .Some(col_divider()) })
+    let side_st = v.style(ui.Style { bg: .Some(col_surface()) })
+    let div_st = v.style(ui.Style { bg: .Some(col_border()) })
 
-    v.col("left_panel", ui.Box { w: .Fixed { pt: 244.0 }, h: .Fill, style: side_st }) { mut v =>
-        let tab_bar_st = v.style(ui.Style { pad: ui.Insets.xy(10.0, 6.0) })
+    v.col("left_panel", ui.Box { w: .Fixed { pt: s.left_panel_w }, h: .Fill, style: side_st }) { mut v =>
+        let tab_bar_st = v.style(ui.Style { pad: ui.Insets.xy(12.0, 6.0) })
         v.row("l_tabs", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, gap: 6.0, align: .Center, style: tab_bar_st }) { mut v =>
             let is_layers = s.left_tab is .Layers
             let t1_st = v.style(ui.Style {
-                radius: 3.0
-                border_w: if is_layers { 1.0 } else { 0.0 }
-                border: if is_layers { .Some(col_crimson()) } else { .None }
-                bg: if is_layers { .Some(col_sel_row()) } else { .None }
-                hover_bg: .Some(col_pill_bg())
-                color: .Some(if is_layers { col_text_white() } else { col_text_dim() })
-                font: ui.Font.aligned(11.5, ui.FACE_SEMIBOLD, .Center)
+                radius: 6.0
+                border_w: 1.0
+                border: if is_layers { .Some(col_accent()) } else { .Some(col_border()) }
+                bg: if is_layers { .Some(col_sel_bg()) } else { .Some(col_raised()) }
+                hover_bg: .Some(col_raised_hover())
+                color: .Some(if is_layers { col_text() } else { col_text_muted() })
+                font: geo_font_aligned(11.5, 2u8, .Center)
             })
             let t2_st = v.style(ui.Style {
-                radius: 3.0
-                border_w: if !is_layers { 1.0 } else { 0.0 }
-                border: if !is_layers { .Some(col_crimson()) } else { .None }
-                bg: if !is_layers { .Some(col_sel_row()) } else { .None }
-                hover_bg: .Some(col_pill_bg())
-                color: .Some(if !is_layers { col_text_white() } else { col_text_dim() })
-                font: ui.Font.aligned(11.5, ui.FACE_SEMIBOLD, .Center)
+                radius: 6.0
+                border_w: 1.0
+                border: if !is_layers { .Some(col_accent()) } else { .Some(col_border()) }
+                bg: if !is_layers { .Some(col_sel_bg()) } else { .Some(col_raised()) }
+                hover_bg: .Some(col_raised_hover())
+                color: .Some(if !is_layers { col_text() } else { col_text_muted() })
+                font: geo_font_aligned(11.5, 2u8, .Center)
             })
-            v.button_box("lt_layers", "Layers", .Fixed { pt: 72.0 }, .Fixed { pt: 24.0 }, t1_st, .SetLeftTab(.Layers))
-            v.button_box("lt_assets", "Assets", .Fixed { pt: 72.0 }, .Fixed { pt: 24.0 }, t2_st, .SetLeftTab(.Assets))
+            v.button_box("lt_layers", "Layers", .Fill, .Fixed { pt: 24.0 }, t1_st, .SetLeftTab(.Layers))
+            v.button_box("lt_assets", "Assets", .Fill, .Fixed { pt: 24.0 }, t2_st, .SetLeftTab(.Assets))
         }
 
         v.rect("ldiv0", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: div_st })
 
         // Pages block
-        let pg_pad = v.style(ui.Style { pad: ui.Insets.xy(10.0, 8.0) })
-        v.col("pages_sec", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: pg_pad }) { mut v =>
+        let pg_pad = v.style(ui.Style { pad: ui.Insets.xy(12.0, 8.0) })
+        v.col("pages_sec", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: pg_pad }) { mut v =>
             let hdr_st = v.style(ui.Style {
                 color: .Some(col_text_dim())
-                font: ui.Font.sized(10.5, ui.FACE_SEMIBOLD)
+                font: geo_font(11.0, 2u8)
             })
-            v.text("pg_hdr", "PAGES", hdr_st)
+            v.text("pg_hdr", "Pages", hdr_st)
 
             let ui_pg_active = !(s.right_tab is .Backend)
             let p1_st = v.style(ui.Style {
-                radius: 3.0
+                radius: 6.0
                 pad: ui.Insets.xy(8.0, 4.0)
-                bg: if ui_pg_active { .Some(col_pill_bg()) } else { .None }
-                hover_bg: .Some(col_pill_hover())
+                bg: if ui_pg_active { .Some(col_raised()) } else { .None }
+                hover_bg: .Some(col_raised_hover())
             })
             let p1_txt = v.style(ui.Style {
-                color: .Some(if ui_pg_active { col_text_white() } else { col_text_mid() })
-                font: ui.Font.sized(11.5, ui.FACE_MEDIUM)
+                color: .Some(if ui_pg_active { col_text() } else { col_text_muted() })
+                font: geo_font(12.0, 1u8)
             })
-            v.row("pg_ui", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, align: .Center, style: p1_st }) { mut v =>
+            v.row("pg_ui", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, align: .Center, style: p1_st }) { mut v =>
                 v.on_click(.SetRightTab(.Design))
-                v.text("p1_l", "#  Page 1 — Interface", p1_txt)
+                v.text("p1_l", "Page 1  Interface", p1_txt)
             }
 
             let p2_st = v.style(ui.Style {
-                radius: 3.0
+                radius: 6.0
                 pad: ui.Insets.xy(8.0, 4.0)
-                bg: if !ui_pg_active { .Some(col_gold_bg()) } else { .None }
-                hover_bg: .Some(col_pill_hover())
+                bg: if !ui_pg_active { .Some(col_warn_bg()) } else { .None }
+                hover_bg: .Some(col_raised_hover())
             })
             let p2_txt = v.style(ui.Style {
-                color: .Some(if !ui_pg_active { col_gold() } else { col_text_mid() })
-                font: ui.Font.sized(11.5, ui.FACE_MEDIUM)
+                color: .Some(if !ui_pg_active { col_warn() } else { col_text_muted() })
+                font: geo_font(12.0, 1u8)
             })
-            v.row("pg_back", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, align: .Center, style: p2_st }) { mut v =>
+            v.row("pg_back", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, align: .Center, style: p2_st }) { mut v =>
                 v.on_click(.SetRightTab(.Backend))
-                v.text("p2_l", "*  Backend (${s.doc.routes.len()} API · ${s.doc.db_fields.len()} SQL)", p2_txt)
+                v.text("p2_l", "Backend  ${s.doc.routes.len()} API  ${s.doc.db_fields.len()} SQL", p2_txt)
             }
         }
 
         v.rect("ldiv1", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: div_st })
 
         if s.left_tab is .Layers {
-            let lhdr_st = v.style(ui.Style { pad: ui.Insets.xy(10.0, 6.0) })
+            let lhdr_st = v.style(ui.Style { pad: ui.Insets.xy(12.0, 6.0) })
             let act_st = v.style(ui.Style {
-                radius: 3.0
+                radius: 5.0
                 border_w: 1.0
                 border: .Some(col_border())
-                bg: .Some(col_pill_bg())
-                hover_bg: .Some(col_pill_hover())
-                color: .Some(col_text_mid())
-                font: ui.Font.aligned(10.0, ui.FACE_MONO, .Center)
+                bg: .Some(col_raised())
+                hover_bg: .Some(col_raised_hover())
+                color: .Some(col_text_muted())
+                font: geo_font_aligned(11.0, 2u8, .Center)
             })
-            v.row("layers_hdr", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, align: .Center, justify: .SpaceBetween, style: lhdr_st }) { mut v =>
-                let st_lbl = v.style(ui.Style { color: .Some(col_text_dim()), font: ui.Font.sized(10.5, ui.FACE_SEMIBOLD) })
-                v.text("lh_t", "LAYERS (${s.doc.nodes.len()})", st_lbl)
-                v.row("lh_btns", ui.Box { w: .Hug, h: .Hug, gap: 3.0, align: .Center }) { mut v =>
-                    v.button_box("mv_u", "^", .Fixed { pt: 24.0 }, .Fixed { pt: 20.0 }, act_st, .MoveSelected(-1))
-                    v.button_box("mv_d", "v", .Fixed { pt: 24.0 }, .Fixed { pt: 20.0 }, act_st, .MoveSelected(1))
-                    v.button_box("dup_n", "+", .Fixed { pt: 24.0 }, .Fixed { pt: 20.0 }, act_st, .DuplicateSelected)
-                    v.button_box("del_n", "x", .Fixed { pt: 24.0 }, .Fixed { pt: 20.0 }, act_st, .DeleteSelected)
+            let del_st = v.style(ui.Style {
+                radius: 5.0
+                border_w: 1.0
+                border: .Some(col_border())
+                bg: .Some(col_raised())
+                hover_bg: .Some(col_sel_bg())
+                color: .Some(col_danger())
+                font: geo_font_aligned(11.0, 2u8, .Center)
+            })
+            v.row("layers_hdr", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, align: .Center, justify: .SpaceBetween, style: lhdr_st }) { mut v =>
+                let st_lbl = v.style(ui.Style { color: .Some(col_text_dim()), font: geo_font(11.0, 2u8) })
+                v.text("lh_t", "Layers  ${s.doc.nodes.len()}", st_lbl)
+                v.row("lh_btns", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                    v.button_box("mv_u", "^", .Fixed { pt: 22.0 }, .Fixed { pt: 20.0 }, act_st, .MoveSelected(-1))
+                    v.button_box("mv_d", "v", .Fixed { pt: 22.0 }, .Fixed { pt: 20.0 }, act_st, .MoveSelected(1))
+                    v.button_box("dup_n", "+", .Fixed { pt: 22.0 }, .Fixed { pt: 20.0 }, act_st, .DuplicateSelected)
+                    v.button_box("del_n", "x", .Fixed { pt: 22.0 }, .Fixed { pt: 20.0 }, del_st, .DeleteSelected)
                 }
             }
 
             let order: Vec<u64> = []
             collect_tree_order(s.doc, 0u64, mut order)
 
-            v.scroll("layer_scroll", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(6.0, 4.0) }) { mut v =>
-                v.col("layer_list", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+            v.scroll("layer_scroll", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
+                v.col("layer_list", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
                     for i in 0..order.len() {
                         let nid = order[i]
                         if find_node_index(s.doc, nid) is .Some(nix) {
@@ -466,39 +502,39 @@ priv fn draw_left_sidebar(s: AppState, mut v: ui.View<Msg>) {
                             let depth = node_depth(s.doc, nid)
                             let is_sel = s.selected_id == nid
                             let row_st = v.style(ui.Style {
-                                radius: 3.0
+                                radius: 6.0
                                 pad: ui.Insets.xy(6.0, 0.0)
-                                bg: if is_sel { .Some(col_sel_row()) } else { .None }
-                                hover_bg: .Some(if is_sel { col_sel_row() } else { col_pill_bg() })
+                                bg: if is_sel { .Some(col_sel_bg()) } else { .None }
+                                hover_bg: .Some(if is_sel { col_sel_bg() } else { col_raised() })
                                 border_w: if is_sel { 1.0 } else { 0.0 }
-                                border: if is_sel { .Some(col_crimson()) } else { .None }
+                                border: if is_sel { .Some(col_accent()) } else { .None }
                             })
                             let icon_col = if is_sel {
-                                col_crimson_bright()
+                                col_accent()
                             } else if nd.kind is .Frame || nd.kind is .Button {
-                                col_crimson()
+                                col_text_muted()
                             } else {
                                 col_text_dim()
                             }
                             let ic_st = v.style(ui.Style {
                                 color: .Some(icon_col)
-                                font: ui.Font.sized(10.5, ui.FACE_MONO)
+                                font: geo_font(10.5, 2u8)
                             })
                             let nm_st = v.style(ui.Style {
-                                color: .Some(if !nd.visible { col_text_dim() } else if is_sel { col_text_white() } else { col_text_mid() })
-                                font: ui.Font.sized(11.5, if is_sel || nd.kind is .Frame { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
+                                color: .Some(if !nd.visible { col_text_dim() } else if is_sel { col_text() } else { col_text_muted() })
+                                font: geo_font(11.5, if is_sel || nd.kind is .Frame { 2u8 } else { 0u8 })
                             })
 
                             v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 5.0, align: .Center, style: row_st }) { mut v =>
                                 v.on_click(.SelectNode(nid))
                                 if depth > 0u64 {
-                                    v.spacer("ind", .Fixed { pt: depth.to_f32() * 11.0 }, .Fixed { pt: 1.0 })
+                                    v.spacer("ind", .Fixed { pt: depth.to_f32() * 10.0 }, .Fixed { pt: 1.0 })
                                 }
                                 if node_is_container(nd.kind) {
                                     let chv = if nd.expanded { "v" } else { ">" }
                                     v.text("chv", chv, ic_st)
                                 } else {
-                                    v.spacer("leaf_sp", .Fixed { pt: 7.0 }, .Fixed { pt: 1.0 })
+                                    v.spacer("leaf_sp", .Fixed { pt: 8.0 }, .Fixed { pt: 1.0 })
                                 }
                                 v.text("glyph", node_kind_glyph(nd.kind), ic_st)
                                 v.text("lname", nd.name, nm_st)
@@ -506,8 +542,8 @@ priv fn draw_left_sidebar(s: AppState, mut v: ui.View<Msg>) {
                                 if nd.route_idx >= 0 && nd.route_idx.to_u64() < s.doc.routes.len() {
                                     let rt = s.doc.routes[nd.route_idx.to_u64()].clone()
                                     let api_tag_st = v.style(ui.Style {
-                                        color: .Some(col_gold())
-                                        font: ui.Font.sized(9.5, ui.FACE_MONO)
+                                        color: .Some(col_warn())
+                                        font: geo_font(9.5, 2u8)
                                     })
                                     v.text("api_b", rt.method, api_tag_st)
                                 }
@@ -517,50 +553,50 @@ priv fn draw_left_sidebar(s: AppState, mut v: ui.View<Msg>) {
                 }
             }
         } else {
-            v.scroll("assets_scroll", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(10.0) }) { mut v =>
+            v.scroll("assets_scroll", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(12.0) }) { mut v =>
                 v.col("assets_col", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
-                    let sec_st = v.style(ui.Style { color: .Some(col_text_dim()), font: ui.Font.sized(10.5, ui.FACE_SEMIBOLD) })
-                    v.text("as_h1", "INSERT PKG/UI PRIMITIVES", sec_st)
+                    let sec_st = v.style(ui.Style { color: .Some(col_text_dim()), font: geo_font(11.0, 2u8) })
+                    v.text("as_h1", "Components", sec_st)
 
                     let card_btn_st = v.style(ui.Style {
-                        radius: 3.0
+                        radius: 6.0
                         border_w: 1.0
                         border: .Some(col_border())
                         hover_border: .Some(col_border_hi())
-                        bg: .Some(col_pill_bg())
-                        hover_bg: .Some(col_pill_hover())
-                        color: .Some(col_text_hi())
-                        font: ui.Font.aligned(11.5, ui.FACE_MEDIUM, .Left)
+                        bg: .Some(col_raised())
+                        hover_bg: .Some(col_raised_hover())
+                        color: .Some(col_text())
+                        font: geo_font_aligned(11.5, 1u8, .Left)
                         pad: ui.Insets.xy(10.0, 6.0)
                     })
-                    v.button_box("add_card", "+  Auto-Layout Card (v.col)", .Fill, .Fixed { pt: 30.0 }, card_btn_st, .AddNodeOfKind(.Card))
-                    v.button_box("add_row", "+  Horizontal Row (v.row)", .Fill, .Fixed { pt: 30.0 }, card_btn_st, .AddNodeOfKind(.Row))
-                    v.button_box("add_txt", "+  Typography Text (v.text)", .Fill, .Fixed { pt: 30.0 }, card_btn_st, .AddNodeOfKind(.Text))
-                    v.button_box("add_btn", "+  Action Button (v.button)", .Fill, .Fixed { pt: 30.0 }, card_btn_st, .AddNodeOfKind(.Button))
-                    v.button_box("add_fld", "+  Text Input (v.field)", .Fill, .Fixed { pt: 30.0 }, card_btn_st, .AddNodeOfKind(.Field))
-                    v.button_box("add_bdg", "+  Status Badge Pill", .Fill, .Fixed { pt: 30.0 }, card_btn_st, .AddNodeOfKind(.Badge))
+                    v.button_box("add_card", "Card container", .Fill, .Fixed { pt: 30.0 }, card_btn_st, .AddNodeOfKind(.Card))
+                    v.button_box("add_row", "Horizontal row", .Fill, .Fixed { pt: 30.0 }, card_btn_st, .AddNodeOfKind(.Row))
+                    v.button_box("add_txt", "Text label", .Fill, .Fixed { pt: 30.0 }, card_btn_st, .AddNodeOfKind(.Text))
+                    v.button_box("add_btn", "Action button", .Fill, .Fixed { pt: 30.0 }, card_btn_st, .AddNodeOfKind(.Button))
+                    v.button_box("add_fld", "Text input", .Fill, .Fixed { pt: 30.0 }, card_btn_st, .AddNodeOfKind(.Field))
+                    v.button_box("add_bdg", "Status badge", .Fill, .Fixed { pt: 30.0 }, card_btn_st, .AddNodeOfKind(.Badge))
 
-                    v.spacer("as_sp", .Fixed { pt: 1.0 }, .Fixed { pt: 6.0 })
-                    v.text("as_h2", "FULL-STACK TEMPLATES (.BLOOD)", sec_st)
+                    v.spacer("as_sp", .Fixed { pt: 1.0 }, .Fixed { pt: 8.0 })
+                    v.text("as_h2", "Templates", sec_st)
 
-                    v.button_box("pre_1", "1. Dispatch Desk (SQL + API)", .Fill, .Fixed { pt: 30.0 }, card_btn_st, .LoadSamplePreset(0u8))
-                    v.button_box("pre_2", "2. Diffusion LLM Monitor", .Fill, .Fixed { pt: 30.0 }, card_btn_st, .LoadSamplePreset(1u8))
+                    v.button_box("pre_1", "Dispatch Desk", .Fill, .Fixed { pt: 30.0 }, card_btn_st, .LoadSamplePreset(0u8))
+                    v.button_box("pre_2", "Diffusion LLM Monitor", .Fill, .Fixed { pt: 30.0 }, card_btn_st, .LoadSamplePreset(1u8))
 
                     let drop_card_st = v.style(ui.Style {
-                        radius: 4.0
+                        radius: 8.0
                         border_w: 1.0
-                        border: .Some(col_crimson())
-                        bg: .Some(col_sel_row())
-                        pad: ui.Insets.all(10.0)
+                        border: .Some(col_border_hi())
+                        bg: .Some(col_raised())
+                        pad: ui.Insets.all(12.0)
                     })
                     let drop_t_st = v.style(ui.Style {
-                        color: .Some(col_text_hi())
-                        font: ui.Font.sized(11.0, ui.FACE_REGULAR)
+                        color: .Some(col_text_muted())
+                        font: geo_font(11.0, 0u8)
                     })
                     v.col("drop_hint_box", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: drop_card_st }) { mut v =>
                         v.on_click(.RequestOpenExplorer)
-                        v.text("dh1", "Explorer Drag & Drop Active", v.style(ui.Style { color: .Some(col_crimson_bright()), font: ui.Font.sized(11.5, ui.FACE_SEMIBOLD) }))
-                        v.text("dh2", "Drag & drop any .blood file from File Explorer onto Bigma, or click here to browse.", drop_t_st)
+                        v.text("dh1", "Import design file", v.style(ui.Style { color: .Some(col_text()), font: geo_font(11.5, 2u8) }))
+                        v.text("dh2", "Drop .blood, .fig, .pen, or .sketch onto the window.", drop_t_st)
                     }
                 }
             }
@@ -568,13 +604,11 @@ priv fn draw_left_sidebar(s: AppState, mut v: ui.View<Msg>) {
     }
 }
 
-// ---- 3. CENTER INFINITE CANVAS (Rulers + Crimson Selection + Live Artboard) ----
+// ---- 3. CENTER INFINITE CANVAS (Rulers + Draggable/Resizable Artboard + Floating Bottom Tool Dock) ----
 priv fn paint_top_ruler(mut c: ui.canvas.Ctx) {
-    let tick_col = ui.Color.srgb(88u8, 84u8, 78u8, 1.0)
-    let crimson_span = ui.Color.srgb(220u8, 31u8, 58u8, 0.55)
-    c.line(ui.canvas.Pt.new(36.0, 17.0), ui.canvas.Pt.new(716.0, 17.0), ui.canvas.StrokeStyle { width: 2.0, ink: crimson_span })
+    let tick_col = ui.Color.srgb(68u8, 68u8, 68u8, 1.0)
     let st = ui.canvas.StrokeStyle { width: 1.0, ink: tick_col }
-    for i in 0..38u64 {
+    for i in 0..44u64 {
         let x = i.to_f32() * 25.0 + 18.0
         let h: f32 = if i % 4u64 == 0u64 { 8.0 } else { 4.0 }
         c.line(ui.canvas.Pt.new(x, 18.0 - h), ui.canvas.Pt.new(x, 18.0), st)
@@ -582,11 +616,9 @@ priv fn paint_top_ruler(mut c: ui.canvas.Ctx) {
 }
 
 priv fn paint_left_ruler(mut c: ui.canvas.Ctx) {
-    let tick_col = ui.Color.srgb(88u8, 84u8, 78u8, 1.0)
-    let crimson_span = ui.Color.srgb(220u8, 31u8, 58u8, 0.55)
-    c.line(ui.canvas.Pt.new(17.0, 48.0), ui.canvas.Pt.new(17.0, 488.0), ui.canvas.StrokeStyle { width: 2.0, ink: crimson_span })
+    let tick_col = ui.Color.srgb(68u8, 68u8, 68u8, 1.0)
     let st = ui.canvas.StrokeStyle { width: 1.0, ink: tick_col }
-    for i in 0..32u64 {
+    for i in 0..36u64 {
         let y = i.to_f32() * 25.0 + 12.0
         let w: f32 = if i % 4u64 == 0u64 { 8.0 } else { 4.0 }
         c.line(ui.canvas.Pt.new(18.0 - w, y), ui.canvas.Pt.new(18.0, y), st)
@@ -601,13 +633,242 @@ priv fn node_sizing(mode: SizeMode, pt: f32) -> ui.Sizing {
     }
 }
 
-priv fn node_face(weight: u8) -> u8 {
-    match weight {
-        1u8 => ui.FACE_MEDIUM
-        2u8 => ui.FACE_SEMIBOLD
-        3u8 => ui.FACE_BOLD
-        4u8 => ui.FACE_MONO
-        _ => ui.FACE_REGULAR
+// 8-handle selection overlay (1=N, 2=S, 3=E, 4=W, 5=NW, 6=NE, 7=SW, 8=SE)
+priv fn draw_resize_handles(node_id: u64, mut v: ui.View<Msg>) {
+    let corner_st = v.style(ui.Style {
+        bg: .Some(col_bg())
+        border_w: 1.5
+        border: .Some(col_text())
+        radius: 1.0
+        hover_bg: .Some(col_accent())
+    })
+    let edge_st = v.style(ui.Style {
+        hover_bg: .Some(ui.Color.srgb(255u8, 107u8, 99u8, 0.35))
+    })
+
+    v.col("rh_grid_${node_id}", ui.Box { w: .Fill, h: .Fill, justify: .SpaceBetween }) { mut v =>
+        // Top row: NW, N, NE
+        v.row("rh_top", ui.Box { w: .Fill, h: .Fixed { pt: 8.0 }, align: .Start, justify: .SpaceBetween }) { mut v =>
+            v.row("h_nw", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: corner_st }) { mut v =>
+                v.on_drag(|ev| .Some(.NodeDrag(node_id, 5u8, ev)))
+            }
+            v.row("h_n", ui.Box { w: .Fill, h: .Fixed { pt: 6.0 }, style: edge_st }) { mut v =>
+                v.on_drag(|ev| .Some(.NodeDrag(node_id, 1u8, ev)))
+            }
+            v.row("h_ne", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: corner_st }) { mut v =>
+                v.on_drag(|ev| .Some(.NodeDrag(node_id, 6u8, ev)))
+            }
+        }
+        // Middle row: W, (transparent passthrough), E
+        v.row("rh_mid", ui.Box { w: .Fill, h: .Fill, justify: .SpaceBetween }) { mut v =>
+            v.col("h_w", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fill, style: edge_st }) { mut v =>
+                v.on_drag(|ev| .Some(.NodeDrag(node_id, 4u8, ev)))
+            }
+            v.spacer("h_center_pass", .Fill, .Fill)
+            v.col("h_e", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fill, style: edge_st }) { mut v =>
+                v.on_drag(|ev| .Some(.NodeDrag(node_id, 3u8, ev)))
+            }
+        }
+        // Bottom row: SW, S, SE
+        v.row("rh_bot", ui.Box { w: .Fill, h: .Fixed { pt: 8.0 }, align: .End, justify: .SpaceBetween }) { mut v =>
+            v.row("h_sw", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: corner_st }) { mut v =>
+                v.on_drag(|ev| .Some(.NodeDrag(node_id, 7u8, ev)))
+            }
+            v.row("h_s", ui.Box { w: .Fill, h: .Fixed { pt: 6.0 }, style: edge_st }) { mut v =>
+                v.on_drag(|ev| .Some(.NodeDrag(node_id, 2u8, ev)))
+            }
+            v.row("h_se", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: corner_st }) { mut v =>
+                v.on_drag(|ev| .Some(.NodeDrag(node_id, 8u8, ev)))
+            }
+        }
+    }
+}
+
+priv fn render_container_body(
+    s: AppState,
+    n: Node,
+    w_sz: ui.Sizing,
+    h_sz: ui.Sizing,
+    bx: ui.Box,
+    has_free_child: bool,
+    mut v: ui.View<Msg>,
+) {
+    if has_free_child {
+        v.stack("cst_${n.id}", ui.Box { w: w_sz, h: h_sz }) { mut v =>
+            if n.kind is .Row {
+                v.row("ab_${n.id}", bx) { mut v =>
+                    if !s.preview_mode {
+                        v.on_click(.SelectNode(n.id))
+                        v.on_drag(|ev| .Some(.NodeDrag(n.id, 0u8, ev)))
+                    }
+                    for i in 0..s.doc.nodes.len() {
+                        if s.doc.nodes[i].parent_id == n.id && !s.doc.nodes[i].free_pos {
+                            render_artboard_node(s, i, mut v)
+                        }
+                    }
+                }
+            } else {
+                v.col("ab_${n.id}", bx) { mut v =>
+                    if !s.preview_mode {
+                        v.on_click(.SelectNode(n.id))
+                        v.on_drag(|ev| .Some(.NodeDrag(n.id, 0u8, ev)))
+                    }
+                    for i in 0..s.doc.nodes.len() {
+                        if s.doc.nodes[i].parent_id == n.id && !s.doc.nodes[i].free_pos {
+                            render_artboard_node(s, i, mut v)
+                        }
+                    }
+                }
+            }
+            for i in 0..s.doc.nodes.len() {
+                if s.doc.nodes[i].parent_id == n.id && s.doc.nodes[i].free_pos {
+                    let child = s.doc.nodes[i].clone()
+                    let pos_pad = ui.Insets {
+                        left: child.x_pt
+                        top: child.y_pt
+                        right: 0.0
+                        bottom: 0.0
+                    }
+                    v.col("fp_wrap_${child.id}", ui.Box { w: .Hug, h: .Hug, pad: pos_pad }) { mut v =>
+                        render_artboard_node(s, i, mut v)
+                    }
+                }
+            }
+        }
+    } else if n.kind is .Row {
+        v.row("ab_${n.id}", bx) { mut v =>
+            if !s.preview_mode {
+                v.on_click(.SelectNode(n.id))
+                v.on_drag(|ev| .Some(.NodeDrag(n.id, 0u8, ev)))
+            }
+            for i in 0..s.doc.nodes.len() {
+                if s.doc.nodes[i].parent_id == n.id {
+                    render_artboard_node(s, i, mut v)
+                }
+            }
+        }
+    } else {
+        v.col("ab_${n.id}", bx) { mut v =>
+            if !s.preview_mode {
+                v.on_click(.SelectNode(n.id))
+                v.on_drag(|ev| .Some(.NodeDrag(n.id, 0u8, ev)))
+            }
+            for i in 0..s.doc.nodes.len() {
+                if s.doc.nodes[i].parent_id == n.id {
+                    render_artboard_node(s, i, mut v)
+                }
+            }
+        }
+    }
+}
+
+priv fn render_leaf_node(
+    s: AppState,
+    n: Node,
+    is_sel: bool,
+    w_sz: ui.Sizing,
+    h_sz: ui.Sizing,
+    bg_col: Option<ui.Color>,
+    raw_bd_col: Option<ui.Color>,
+    tx_col: ui.Color,
+    eff_border_w: f32,
+    eff_border_col: Option<ui.Color>,
+    mut v: ui.View<Msg>,
+) {
+    match n.kind {
+        .Text => {
+            let display_txt = if s.preview_mode && n.id == 13u64 {
+                "${s.preview_calls} orders"
+            } else if s.preview_mode && n.id == 21u64 && s.preview_log.len() > 0u64 {
+                s.preview_log[s.preview_log.len() - 1u64].clone()
+            } else if s.preview_mode && n.id == 22u64 && s.preview_log.len() > 1u64 {
+                s.preview_log[s.preview_log.len() - 2u64].clone()
+            } else {
+                n.text.clone()
+            }
+            let st = v.style(ui.Style {
+                pad: if is_sel { ui.Insets.xy(4.0, 2.0) } else { ui.Insets.zero() }
+                border_w: if is_sel { 1.5 } else { 0.0 }
+                border: if is_sel { .Some(col_accent()) } else { .None }
+                hover_border: if !s.preview_mode { .Some(ui.Color.srgb(255u8, 107u8, 99u8, 0.55)) } else { .None }
+                color: .Some(tx_col)
+                font: geo_font(n.font_pt, n.font_weight)
+            })
+            v.row("ab_t_${n.id}", ui.Box { w: w_sz, h: h_sz, align: .Center, style: st }) { mut v =>
+                if !s.preview_mode {
+                    v.on_click(.SelectNode(n.id))
+                    v.on_drag(|ev| .Some(.NodeDrag(n.id, 0u8, ev)))
+                }
+                v.text("lbl", display_txt, st)
+            }
+        }
+        .Badge => {
+            let st = v.style(ui.Style {
+                pad: ui.Insets.xy(n.pad, 3.0)
+                radius: n.radius
+                border_w: eff_border_w
+                border: eff_border_col
+                bg: bg_col
+                color: .Some(tx_col)
+                font: geo_font(n.font_pt, n.font_weight)
+            })
+            v.row("ab_bdg_${n.id}", ui.Box { w: w_sz, h: h_sz, align: .Center, justify: .Center, style: st }) { mut v =>
+                if !s.preview_mode {
+                    v.on_click(.SelectNode(n.id))
+                    v.on_drag(|ev| .Some(.NodeDrag(n.id, 0u8, ev)))
+                }
+                v.text("blbl", n.text, st)
+            }
+        }
+        .Button => {
+            let base_bg = bg_col ?? col_accent()
+            let st = v.style(ui.Style {
+                pad: ui.Insets.xy(n.pad, 4.0)
+                radius: n.radius
+                border_w: if is_sel { 1.5 } else { n.border_w }
+                border: if is_sel { .Some(col_accent()) } else { raw_bd_col }
+                bg: .Some(base_bg)
+                hover_bg: .Some(ui.Color.over_srgb(base_bg, col_text(), 0.14))
+                color: .Some(tx_col)
+                font: geo_font_aligned(n.font_pt, n.font_weight, .Center)
+            })
+            let click_msg = if s.preview_mode {
+                Msg.PreviewTriggerNode(n.id)
+            } else {
+                Msg.SelectNode(n.id)
+            }
+            v.button_box("ab_btn_${n.id}", n.text, w_sz, h_sz, st, move click_msg)
+            if !s.preview_mode {
+                v.on_drag(|ev| .Some(.NodeDrag(n.id, 0u8, ev)))
+            }
+        }
+        .Field => {
+            let resolved_bg = bg_col ?? col_bg()
+            let st = v.style(ui.Style {
+                pad: ui.Insets.xy(n.pad, 4.0)
+                radius: n.radius
+                border_w: eff_border_w
+                border: eff_border_col
+                bg: .Some(resolved_bg)
+                color: .Some(tx_col)
+                font: geo_font(n.font_pt, n.font_weight)
+            })
+            if s.preview_mode {
+                v.field("ab_fld_${n.id}", n.text, s.preview_input, ui.FieldSpec { w: w_sz, h: h_sz, style: st }) { move next => .PreviewEditInput(move next) }
+            } else {
+                v.row("ab_fld_d_${n.id}", ui.Box { w: w_sz, h: h_sz, align: .Center, style: st }) { mut v =>
+                    v.on_click(.SelectNode(n.id))
+                    v.on_drag(|ev| .Some(.NodeDrag(n.id, 0u8, ev)))
+                    v.text("ph", n.text, st)
+                }
+            }
+        }
+        .Divider => {
+            let resolved_bg = bg_col ?? col_border()
+            let st = v.style(ui.Style { bg: .Some(resolved_bg) })
+            v.rect("ab_div_${n.id}", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st })
+        }
+        _ => {}
     }
 }
 
@@ -622,11 +883,11 @@ priv fn render_artboard_node(s: AppState, node_idx: u64, mut v: ui.View<Msg>) {
 
     let bg_col = parse_hex_color(n.bg_hex)
     let raw_bd_col = parse_hex_color(n.border_hex)
-    let tx_col = parse_hex_color(n.text_hex) ?? col_text_hi()
+    let tx_col = parse_hex_color(n.text_hex) ?? col_text()
 
     let eff_border_w = if is_sel { 1.5 } else { n.border_w }
     let eff_border_col: Option<ui.Color> = if is_sel {
-        .Some(col_crimson())
+        .Some(col_accent())
     } else if n.border_w > 0.0 {
         raw_bd_col
     } else {
@@ -652,7 +913,7 @@ priv fn render_artboard_node(s: AppState, node_idx: u64, mut v: ui.View<Msg>) {
             border_w: eff_border_w
             border: eff_border_col
             bg: bg_col
-            hover_border: if !s.preview_mode && !is_sel { .Some(ui.Color.srgb(220u8, 31u8, 58u8, 0.55)) } else { .None }
+            hover_border: if !s.preview_mode && !is_sel { .Some(ui.Color.srgb(255u8, 107u8, 99u8, 0.55)) } else { .None }
             clip_children: n.kind is .Frame
         })
         let bx = ui.Box {
@@ -663,137 +924,47 @@ priv fn render_artboard_node(s: AppState, node_idx: u64, mut v: ui.View<Msg>) {
             justify: just_v
             style: st
         }
-        let key = "ab_${n.id}"
-        if n.kind is .Row {
-            v.row(key, bx) { mut v =>
-                if !s.preview_mode {
-                    v.on_click(.SelectNode(n.id))
-                }
-                for i in 0..s.doc.nodes.len() {
-                    if s.doc.nodes[i].parent_id == n.id {
-                        render_artboard_node(s, i, mut v)
-                    }
-                }
+        let has_free_child = false
+        for ci in 0..s.doc.nodes.len() {
+            if s.doc.nodes[ci].parent_id == n.id && s.doc.nodes[ci].free_pos && s.doc.nodes[ci].visible {
+                has_free_child = true
+            }
+        }
+
+        if is_sel {
+            v.stack("sel_c_${n.id}", ui.Box { w: w_sz, h: h_sz }) { mut v =>
+                render_container_body(s, n.clone(), w_sz, h_sz, bx, has_free_child, mut v)
+                draw_resize_handles(n.id, mut v)
             }
         } else {
-            v.col(key, bx) { mut v =>
-                if !s.preview_mode {
-                    v.on_click(.SelectNode(n.id))
-                }
-                for i in 0..s.doc.nodes.len() {
-                    if s.doc.nodes[i].parent_id == n.id {
-                        render_artboard_node(s, i, mut v)
-                    }
-                }
-            }
+            render_container_body(s, n, w_sz, h_sz, bx, has_free_child, mut v)
         }
         return
     }
 
-    match n.kind {
-        .Text => {
-            let display_txt = if s.preview_mode && n.id == 13u64 {
-                "${s.preview_calls} orders"
-            } else if s.preview_mode && n.id == 21u64 && s.preview_log.len() > 0u64 {
-                s.preview_log[s.preview_log.len() - 1u64].clone()
-            } else if s.preview_mode && n.id == 22u64 && s.preview_log.len() > 1u64 {
-                s.preview_log[s.preview_log.len() - 2u64].clone()
-            } else {
-                n.text.clone()
-            }
-            let st = v.style(ui.Style {
-                pad: if is_sel { ui.Insets.xy(3.0, 1.0) } else { ui.Insets.zero() }
-                border_w: if is_sel { 1.5 } else { 0.0 }
-                border: if is_sel { .Some(col_crimson()) } else { .None }
-                hover_border: if !s.preview_mode { .Some(ui.Color.srgb(220u8, 31u8, 58u8, 0.5)) } else { .None }
-                color: .Some(tx_col)
-                font: ui.Font.sized(n.font_pt, node_face(n.font_weight))
-            })
-            v.row("ab_t_${n.id}", ui.Box { w: w_sz, h: h_sz, align: .Center, style: st }) { mut v =>
-                if !s.preview_mode {
-                    v.on_click(.SelectNode(n.id))
-                }
-                v.text("lbl", display_txt, st)
-            }
+    if is_sel && !(n.kind is .Divider) {
+        v.stack("sel_l_${n.id}", ui.Box { w: w_sz, h: h_sz }) { mut v =>
+            render_leaf_node(s, n.clone(), is_sel, w_sz, h_sz, bg_col, raw_bd_col, tx_col, eff_border_w, eff_border_col, mut v)
+            draw_resize_handles(n.id, mut v)
         }
-        .Badge => {
-            let st = v.style(ui.Style {
-                pad: ui.Insets.xy(n.pad, 3.0)
-                radius: n.radius
-                border_w: eff_border_w
-                border: eff_border_col
-                bg: bg_col
-                color: .Some(tx_col)
-                font: ui.Font.sized(n.font_pt, node_face(n.font_weight))
-            })
-            v.row("ab_bdg_${n.id}", ui.Box { w: w_sz, h: h_sz, align: .Center, justify: .Center, style: st }) { mut v =>
-                if !s.preview_mode {
-                    v.on_click(.SelectNode(n.id))
-                }
-                v.text("blbl", n.text, st)
-            }
-        }
-        .Button => {
-            let base_bg = bg_col ?? col_crimson()
-            let st = v.style(ui.Style {
-                pad: ui.Insets.xy(n.pad, 4.0)
-                radius: n.radius
-                border_w: if is_sel { 2.0 } else { n.border_w }
-                border: if is_sel { .Some(col_text_white()) } else { raw_bd_col }
-                bg: .Some(base_bg)
-                hover_bg: .Some(ui.Color.over_srgb(base_bg, col_text_white(), 0.14))
-                color: .Some(tx_col)
-                font: ui.Font.aligned(n.font_pt, node_face(n.font_weight), .Center)
-            })
-            let click_msg = if s.preview_mode {
-                Msg.PreviewTriggerNode(n.id)
-            } else {
-                Msg.SelectNode(n.id)
-            }
-            v.button_box("ab_btn_${n.id}", n.text, w_sz, h_sz, st, move click_msg)
-        }
-        .Field => {
-            let resolved_bg = bg_col ?? col_input_bg()
-            let st = v.style(ui.Style {
-                pad: ui.Insets.xy(n.pad, 4.0)
-                radius: n.radius
-                border_w: eff_border_w
-                border: eff_border_col
-                bg: .Some(resolved_bg)
-                color: .Some(tx_col)
-                font: ui.Font.sized(n.font_pt, node_face(n.font_weight))
-            })
-            if s.preview_mode {
-                v.field("ab_fld_${n.id}", n.text, s.preview_input, ui.FieldSpec { w: w_sz, h: h_sz, style: st }) { move next => .PreviewEditInput(move next) }
-            } else {
-                v.row("ab_fld_d_${n.id}", ui.Box { w: w_sz, h: h_sz, align: .Center, style: st }) { mut v =>
-                    v.on_click(.SelectNode(n.id))
-                    v.text("ph", n.text, st)
-                }
-            }
-        }
-        .Divider => {
-            let resolved_bg = bg_col ?? col_border()
-            let st = v.style(ui.Style { bg: .Some(resolved_bg) })
-            v.rect("ab_div_${n.id}", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st })
-        }
-        _ => {}
+    } else {
+        render_leaf_node(s, n, is_sel, w_sz, h_sz, bg_col, raw_bd_col, tx_col, eff_border_w, eff_border_col, mut v)
     }
 }
 
 priv fn draw_center_canvas(s: AppState, mut v: ui.View<Msg>) {
     let cv_bg_st = v.style(ui.Style {
-        bg: .Some(col_canvas_bg())
+        bg: .Some(col_bg())
         clip_children: true
     })
-    let ruler_st = v.style(ui.Style { bg: .Some(col_ruler_bg()) })
-    let rdiv_st = v.style(ui.Style { bg: .Some(col_divider()) })
+    let ruler_st = v.style(ui.Style { bg: .Some(col_surface()) })
+    let rdiv_st = v.style(ui.Style { bg: .Some(col_border()) })
 
     v.col("canvas_zone", ui.Box { w: .Fill, h: .Fill, style: cv_bg_st }) { mut v =>
         // Top pixel ruler
         v.row("top_ruler_row", ui.Box { w: .Fill, h: .Fixed { pt: 18.0 }, style: ruler_st }) { mut v =>
             v.rect("ruler_corner", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fill, style: ruler_st })
-            v.canvas_static("top_ruler_cv", ui.Size { w: 960.0, h: 18.0 }) { mut c =>
+            v.canvas_static("top_ruler_cv", ui.Size { w: 1120.0, h: 18.0 }) { mut c =>
                 paint_top_ruler(mut c)
             }
         }
@@ -802,129 +973,165 @@ priv fn draw_center_canvas(s: AppState, mut v: ui.View<Msg>) {
         v.row("canvas_body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             // Left pixel ruler
             v.col("left_ruler_col", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fill, style: ruler_st }) { mut v =>
-                v.canvas_static("left_ruler_cv", ui.Size { w: 18.0, h: 780.0 }) { mut c =>
+                v.canvas_static("left_ruler_cv", ui.Size { w: 18.0, h: 900.0 }) { mut c =>
                     paint_left_ruler(mut c)
                 }
             }
             v.rect("lr_div", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: rdiv_st })
 
-            let stage_st = v.style(ui.Style {
-                pad: ui.Insets { left: 38.0, top: 26.0, right: 24.0, bottom: 16.0 }
-                clip_children: true
-            })
-
-            v.col("stage", ui.Box { w: .Fill, h: .Fill, justify: .SpaceBetween, style: stage_st }) { mut v =>
+            v.stack("stage_stack", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 let zoom_scale = s.zoom_pct.to_f32() / 100.0
+                let root_x = if !s.doc.nodes.is_empty() { s.doc.nodes[0].x_pt } else { 44.0 }
+                let root_y = if !s.doc.nodes.is_empty() { s.doc.nodes[0].y_pt } else { 28.0 }
+                let root_w = if !s.doc.nodes.is_empty() { s.doc.nodes[0].w_pt } else { 680.0 }
+                let root_h = if !s.doc.nodes.is_empty() { s.doc.nodes[0].h_pt } else { 440.0 }
+                let root_sel = !s.preview_mode && s.selected_id == 1u64
+
+                let artboard_pad = ui.Insets {
+                    left: root_x * zoom_scale
+                    top: root_y * zoom_scale
+                    right: 0.0
+                    bottom: 0.0
+                }
                 let zoom_st = v.style(ui.Style {
                     scale: zoom_scale
                     anchor_x: 0.0
                     anchor_y: 0.0
                 })
 
-                let root_w = if !s.doc.nodes.is_empty() { s.doc.nodes[0].w_pt } else { 680.0 }
-                let root_h = if !s.doc.nodes.is_empty() { s.doc.nodes[0].h_pt } else { 440.0 }
-                let root_sel = !s.preview_mode && s.selected_id == 1u64
+                // Layer 0: Free-positioned, draggable, resizable Artboard
+                v.col("artboard_pos", ui.Box { w: .Fill, h: .Fill, pad: artboard_pad }) { mut v =>
+                    v.col("artboard_group", ui.Box { w: .Hug, h: .Hug, gap: 6.0, style: zoom_st }) { mut v =>
+                        // Artboard Frame Header (drag to move entire frame)
+                        v.row("ab_header", ui.Box { w: .Fixed { pt: root_w }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
+                            v.on_click(.SelectNode(1u64))
+                            if !s.preview_mode {
+                                v.on_drag(|ev| .Some(.NodeDrag(1u64, 0u8, ev)))
+                            }
+                            let ab_t_st = v.style(ui.Style {
+                                color: .Some(if root_sel { col_accent() } else { col_text_muted() })
+                                font: geo_font(11.5, 2u8)
+                            })
+                            let root_nm = if !s.doc.nodes.is_empty() { s.doc.nodes[0].name.clone() } else { "Desktop Frame" }
+                            v.text("ab_nm", root_nm, ab_t_st)
 
-                v.col("artboard_group", ui.Box { w: .Hug, h: .Hug, gap: 6.0, style: zoom_st }) { mut v =>
-                    // Artboard Frame Header
-                    v.row("ab_header", ui.Box { w: .Fixed { pt: root_w }, h: .Fixed { pt: 18.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
-                        v.on_click(.SelectNode(1u64))
-                        let ab_t_st = v.style(ui.Style {
-                            color: .Some(if root_sel { col_crimson_bright() } else { col_text_mid() })
-                            font: ui.Font.sized(11.5, ui.FACE_MEDIUM)
-                        })
-                        let root_nm = if !s.doc.nodes.is_empty() { s.doc.nodes[0].name.clone() } else { "Desktop Frame" }
-                        v.text("ab_nm", "#  $root_nm", ab_t_st)
-
-                        let mode_tag = if s.preview_mode {
-                            "LIVE LOOPBACK + BSQLITE"
-                        } else {
-                            "${fmt_whole(root_w)} x ${fmt_whole(root_h)}  ·  ${s.doc.app_ns}.blood"
+                            let ab_m_st = v.style(ui.Style {
+                                color: .Some(if s.preview_mode { col_ok() } else { col_text_dim() })
+                                font: geo_font(11.0, 1u8)
+                            })
+                            let mode_tag = if s.preview_mode {
+                                "Interactive preview"
+                            } else {
+                                "${fmt_whole(root_w)} x ${fmt_whole(root_h)}"
+                            }
+                            v.text("ab_dim", mode_tag, ab_m_st)
                         }
-                        let ab_m_st = v.style(ui.Style {
-                            color: .Some(if s.preview_mode { col_gold() } else { col_text_dim() })
-                            font: ui.Font.sized(11.0, ui.FACE_MONO)
-                        })
-                        v.text("ab_dim", mode_tag, ab_m_st)
-                    }
 
-                    // Live `.blood` Artboard Tree
-                    if !s.doc.nodes.is_empty() {
-                        render_artboard_node(s, 0u64, mut v)
-                    }
+                        // Artboard Root Node Tree
+                        if !s.doc.nodes.is_empty() {
+                            render_artboard_node(s, 0u64, mut v)
+                        }
 
-                    // Blood Crimson Selection Dimension Pill below Artboard
-                    if !s.preview_mode {
-                        if find_node_index(s.doc, s.selected_id) is .Some(six) {
-                            let sel_n = s.doc.nodes[six].clone()
-                            v.row("sel_hud", ui.Box { w: .Fixed { pt: root_w }, h: .Fixed { pt: 20.0 }, gap: 8.0, align: .Center }) { mut v =>
-                                let pill_st = v.style(ui.Style {
-                                    radius: 2.0
-                                    pad: ui.Insets.xy(6.0, 2.0)
-                                    bg: .Some(col_crimson())
-                                    color: .Some(col_text_white())
-                                    font: ui.Font.sized(10.5, ui.FACE_MONO)
-                                })
-                                let dim_desc = "${node_kind_tag(sel_n.kind)}  ·  ${size_mode_tag(sel_n.w_mode)} x ${size_mode_tag(sel_n.h_mode)}"
-                                v.row("dim_pill", ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, align: .Center, style: pill_st }) { mut v =>
-                                    v.text("dp_t", dim_desc, pill_st)
+                        // Selection Dimension Pill below Artboard
+                        if !s.preview_mode {
+                            if find_node_index(s.doc, s.selected_id) is .Some(six) {
+                                let sel_n = s.doc.nodes[six].clone()
+                                v.row("sel_hud", ui.Box { w: .Fixed { pt: root_w }, h: .Fixed { pt: 22.0 }, gap: 8.0, align: .Center }) { mut v =>
+                                    let pill_st = v.style(ui.Style {
+                                        radius: 4.0
+                                        pad: ui.Insets.xy(7.0, 2.0)
+                                        bg: .Some(col_accent())
+                                        color: .Some(col_bg())
+                                        font: geo_font(10.5, 3u8)
+                                    })
+                                    let w_lbl = if sel_n.w_mode is .Fixed { "${fmt_whole(sel_n.w_pt)}" } else { size_mode_tag(sel_n.w_mode) }
+                                    let h_lbl = if sel_n.h_mode is .Fixed { "${fmt_whole(sel_n.h_pt)}" } else { size_mode_tag(sel_n.h_mode) }
+                                    v.row("dim_pill", ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, align: .Center, style: pill_st }) { mut v =>
+                                        v.text("dp_t", "$w_lbl x $h_lbl", pill_st)
+                                    }
+
+                                    let hint_st = v.style(ui.Style {
+                                        color: .Some(col_text_muted())
+                                        font: geo_font(11.0, 0u8)
+                                    })
+                                    let pos_tag = if sel_n.free_pos { "Free" } else { "Auto Layout" }
+                                    v.text("sel_path", "${sel_n.name}  $pos_tag  drag edge to resize", hint_st)
                                 }
-
-                                let hint_st = v.style(ui.Style {
-                                    color: .Some(col_text_mid())
-                                    font: ui.Font.sized(11.0, ui.FACE_REGULAR)
-                                })
-                                v.text("sel_path", "Selected: ${sel_n.name}", hint_st)
                             }
                         }
                     }
                 }
 
-                // Bottom Status & Explorer Drop Dock
-                let dock_st = v.style(ui.Style {
-                    radius: 4.0
-                    border_w: 1.0
-                    border: .Some(if s.toast_ok { col_border() } else { col_crimson() })
-                    bg: .Some(col_panel_bg())
-                    pad: ui.Insets.xy(12.0, 6.0)
-                })
-                v.row("bottom_dock", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, gap: 16.0, align: .Center, justify: .SpaceBetween, style: dock_st }) { mut v =>
-                    let dot_st = v.style(ui.Style {
-                        radius: 4.0
-                        bg: .Some(if s.toast_ok { col_crimson() } else { col_crimson_bright() })
-                    })
-                    v.row("toast_l", ui.Box { w: .Hug, h: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                        v.rect("tdot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: dot_st })
-                        let tst = v.style(ui.Style { color: .Some(col_text_hi()), font: ui.Font.sized(11.5, ui.FACE_REGULAR) })
-                        v.text("tmsg", s.toast, tst)
+                // Layer 1: Bottom HUD (Status toast left + OpenPencil Floating Tool Dock center)
+                v.col("hud_overlay", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets { left: 16.0, top: 0.0, right: 16.0, bottom: 14.0 } }) { mut v =>
+                    v.col("hud_stack_col", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                        // OpenPencil-style Bottom-Center Floating Tool Dock
+                        let dock_bar_st = v.style(ui.Style {
+                            radius: 8.0
+                            border_w: 1.0
+                            border: .Some(col_border())
+                            bg: .Some(col_surface())
+                            pad: ui.Insets.xy(6.0, 5.0)
+                        })
+                        v.row("dock_center_wrap", ui.Box { w: .Fill, h: .Hug, justify: .Center }) { mut v =>
+                            v.row("tool_dock", ui.Box { w: .Hug, h: .Fixed { pt: 40.0 }, gap: 4.0, align: .Center, style: dock_bar_st }) { mut v =>
+                                draw_dock_tool(s, mut v, "dt_move", .Move, "Move", .SetTool(.Move))
+                                draw_dock_tool(s, mut v, "dt_card", .Frame, "Frame", .AddNodeOfKind(.Card))
+                                draw_dock_tool(s, mut v, "dt_row", .Rect, "Row", .AddNodeOfKind(.Row))
+                                draw_dock_tool(s, mut v, "dt_text", .Text, "Text", .AddNodeOfKind(.Text))
+                                draw_dock_tool(s, mut v, "dt_btn", .Button, "Button", .AddNodeOfKind(.Button))
+                                draw_dock_tool(s, mut v, "dt_fld", .Field, "Input", .AddNodeOfKind(.Field))
+                                draw_dock_tool(s, mut v, "dt_bdg", .Endpoint, "Badge", .AddNodeOfKind(.Badge))
+                            }
+                        }
+
+                        // Compact Status Bar
+                        let toast_st = v.style(ui.Style {
+                            radius: 6.0
+                            border_w: 1.0
+                            border: .Some(if s.toast_ok { col_border() } else { col_danger() })
+                            bg: .Some(col_surface())
+                            pad: ui.Insets.xy(12.0, 5.0)
+                        })
+                        v.row("bottom_dock", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, align: .Center, justify: .SpaceBetween, style: toast_st }) { mut v =>
+                            let dot_st = v.style(ui.Style {
+                                radius: 3.0
+                                bg: .Some(if s.toast_ok { col_ok() } else { col_danger() })
+                            })
+                            v.row("toast_l", ui.Box { w: .Hug, h: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                                v.rect("tdot", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: dot_st })
+                                let tst = v.style(ui.Style { color: .Some(col_text()), font: geo_font(11.0, 0u8) })
+                                v.text("tmsg", s.toast, tst)
+                            }
+                            let sc_st = v.style(ui.Style { color: .Some(col_text_dim()), font: geo_font(10.5, 1u8) })
+                            v.text("sc_hint", "Ctrl+O Open   Ctrl+S Save   Ctrl+E Export", sc_st)
+                        }
                     }
-                    let sc_st = v.style(ui.Style { color: .Some(col_text_dim()), font: ui.Font.sized(10.5, ui.FACE_MONO) })
-                    v.text("sc_hint", "Ctrl+O Open  ·  Ctrl+E Export", sc_st)
                 }
             }
         }
     }
 }
 
-// ---- 4. RIGHT FIGMA INSPECTOR (Design | Backend | Code) ----
+// ---- 4. RESIZABLE RIGHT INSPECTOR (Design | Backend | Code) ----
 priv fn draw_sec_title(mut v: ui.View<Msg>, key: str, title: str) {
     let st = v.style(ui.Style {
-        color: .Some(col_text_white())
-        font: ui.Font.sized(10.5, ui.FACE_SEMIBOLD)
+        color: .Some(col_text())
+        font: geo_font(11.5, 2u8)
     })
     v.text(key, title, st)
 }
 
 priv fn draw_small_pill(mut v: ui.View<Msg>, key: str, label: str, active: bool, w: f32, msg: Msg) {
     let st = v.style(ui.Style {
-        radius: 3.0
+        radius: 6.0
         border_w: 1.0
-        border: .Some(if active { col_crimson() } else { col_border() })
-        hover_border: .Some(if active { col_crimson_bright() } else { col_border_hi() })
-        bg: .Some(if active { col_sel_row() } else { col_pill_bg() })
-        hover_bg: .Some(if active { col_sel_row() } else { col_pill_hover() })
-        color: .Some(if active { col_text_white() } else { col_text_mid() })
-        font: ui.Font.aligned(11.0, ui.FACE_MEDIUM, .Center)
+        border: .Some(if active { col_accent() } else { col_border() })
+        hover_border: .Some(if active { col_accent_hv() } else { col_border_hi() })
+        bg: .Some(if active { col_sel_bg() } else { col_raised() })
+        hover_bg: .Some(if active { col_sel_bg() } else { col_raised_hover() })
+        color: .Some(if active { col_text() } else { col_text_muted() })
+        font: geo_font_aligned(11.0, if active { 2u8 } else { 1u8 }, .Center)
     })
     v.button_box(key, label, .Fixed { pt: w }, .Fixed { pt: 24.0 }, st, msg.clone())
 }
@@ -937,24 +1144,24 @@ priv fn draw_stepper_row(
     dec_msg: Msg,
     inc_msg: Msg,
 ) {
-    let lbl_st = v.style(ui.Style { color: .Some(col_text_mid()), font: ui.Font.sized(11.0, ui.FACE_REGULAR) })
+    let lbl_st = v.style(ui.Style { color: .Some(col_text_muted()), font: geo_font(11.5, 0u8) })
     let val_st = v.style(ui.Style {
-        radius: 3.0
-        bg: .Some(col_input_bg())
+        radius: 6.0
+        bg: .Some(col_bg())
         border_w: 1.0
         border: .Some(col_border())
-        color: .Some(col_gold())
-        font: ui.Font.aligned(11.0, ui.FACE_MONO, .Center)
+        color: .Some(col_text())
+        font: geo_font_aligned(11.0, 1u8, .Center)
     })
     let btn_st = v.style(ui.Style {
-        radius: 3.0
+        radius: 6.0
         border_w: 1.0
         border: .Some(col_border())
         hover_border: .Some(col_border_hi())
-        bg: .Some(col_pill_bg())
-        hover_bg: .Some(col_pill_hover())
-        color: .Some(col_text_hi())
-        font: ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center)
+        bg: .Some(col_raised())
+        hover_bg: .Some(col_raised_hover())
+        color: .Some(col_text())
+        font: geo_font_aligned(12.0, 2u8, .Center)
     })
     v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
         v.text("l", label, lbl_st)
@@ -970,25 +1177,25 @@ priv fn draw_stepper_row(
 
 priv fn draw_design_tab(s: AppState, mut v: ui.View<Msg>) {
     let .Some(six) = find_node_index(s.doc, s.selected_id) else {
-        let st = v.style(ui.Style { color: .Some(col_text_dim()), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+        let st = v.style(ui.Style { color: .Some(col_text_dim()), font: geo_font(12.0, 0u8) })
         v.col("empty_sel", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.all(16.0) }) { mut v =>
-            v.text("em", "Select a layer on the canvas or in Layers.", st)
+            v.text("em", "Select a layer on the canvas.", st)
         }
         return
     }
     let nd = s.doc.nodes[six].clone()
-    let div_st = v.style(ui.Style { bg: .Some(col_divider()) })
+    let div_st = v.style(ui.Style { bg: .Some(col_border()) })
     let fld_st = v.style(ui.Style {
         pad: ui.Insets.xy(8.0, 3.0)
-        radius: 3.0
+        radius: 6.0
         border_w: 1.0
         border: .Some(col_border())
         hover_border: .Some(col_border_hi())
-        bg: .Some(col_input_bg())
-        color: .Some(col_text_hi())
-        font: ui.Font.sized(11.5, ui.FACE_REGULAR)
+        bg: .Some(col_bg())
+        color: .Some(col_text())
+        font: geo_font(11.5, 0u8)
     })
-    let lbl_st = v.style(ui.Style { color: .Some(col_text_mid()), font: ui.Font.sized(11.0, ui.FACE_REGULAR) })
+    let lbl_st = v.style(ui.Style { color: .Some(col_text_muted()), font: geo_font(11.0, 0u8) })
 
     v.scroll("design_scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.col("design_col", ui.Box { w: .Fill, h: .Hug, gap: 10.0, pad: ui.Insets.all(12.0) }) { mut v =>
@@ -1005,13 +1212,27 @@ priv fn draw_design_tab(s: AppState, mut v: ui.View<Msg>) {
             v.rect("d_div0", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: div_st })
 
             // Layer Identity
-            draw_sec_title(mut v, "sec_id", "LAYER  ·  ${node_kind_tag(nd.kind)}")
+            draw_sec_title(mut v, "sec_id", "Layer")
             v.field("f_name_${nd.id}", "Layer name", nd.name, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 28.0 }, style: fld_st }) { move next => .EditNodeName(move next) }
+
+            v.rect("d_div_pos", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: div_st })
+
+            // Position (X, Y, Auto/Free)
+            v.row("pos_hdr", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
+                draw_sec_title(mut v, "sec_pos", "Position")
+                if nd.id != 1u64 {
+                    draw_small_pill(mut v, "fp_tog", if nd.free_pos { "Free" } else { "Auto" }, nd.free_pos, 58.0, .ToggleNodeFreePos)
+                }
+            }
+            if nd.free_pos || nd.id == 1u64 {
+                draw_stepper_row(mut v, "st_x", "X (pt)", "${fmt_whole(nd.x_pt)} pt", .AdjustNodeX(-10.0), .AdjustNodeX(10.0))
+                draw_stepper_row(mut v, "st_y", "Y (pt)", "${fmt_whole(nd.y_pt)} pt", .AdjustNodeY(-10.0), .AdjustNodeY(10.0))
+            }
 
             v.rect("d_div1", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: div_st })
 
-            // Frame & Sizing
-            draw_sec_title(mut v, "sec_sz", "LAYOUT & SIZING (UI.BOX)")
+            // Layout & Sizing
+            draw_sec_title(mut v, "sec_sz", "Size")
             v.row("w_modes", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
                 v.text("wl", "Width", lbl_st)
                 v.row("wm_b", ui.Box { w: .Hug, h: .Hug, gap: 4.0 }) { mut v =>
@@ -1036,16 +1257,15 @@ priv fn draw_design_tab(s: AppState, mut v: ui.View<Msg>) {
                 draw_stepper_row(mut v, "st_h", "H (pt)", "${fmt_whole(nd.h_pt)} pt", .AdjustNodeH(-8.0), .AdjustNodeH(8.0))
             }
 
-            // Auto Layout container controls
             if node_is_container(nd.kind) {
                 v.rect("d_div2", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: div_st })
-                draw_sec_title(mut v, "sec_al", "AUTO LAYOUT")
+                draw_sec_title(mut v, "sec_al", "Auto layout")
                 if nd.id != 1u64 {
                     v.row("dir_row", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
                         v.text("dl", "Flow", lbl_st)
                         v.row("db", ui.Box { w: .Hug, h: .Hug, gap: 4.0 }) { mut v =>
-                            draw_small_pill(mut v, "dc", "|| Vertical", !(nd.kind is .Row), 82.0, .SetContainerKind(.Card))
-                            draw_small_pill(mut v, "dr", "= Horizontal", nd.kind is .Row, 86.0, .SetContainerKind(.Row))
+                            draw_small_pill(mut v, "dc", "Vertical", !(nd.kind is .Row), 76.0, .SetContainerKind(.Card))
+                            draw_small_pill(mut v, "dr", "Horizontal", nd.kind is .Row, 80.0, .SetContainerKind(.Row))
                         }
                     }
                 }
@@ -1055,31 +1275,31 @@ priv fn draw_design_tab(s: AppState, mut v: ui.View<Msg>) {
 
             v.rect("d_div3", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: div_st })
 
-            // Fill, Stroke & Radius
-            draw_sec_title(mut v, "sec_fill", "FILL & APPEARANCE (UI.STYLE)")
-            draw_stepper_row(mut v, "st_rad", "Corner radius", "${fmt_whole(nd.radius)} pt", .AdjustRadius(-2.0), .AdjustRadius(2.0))
+            // Appearance
+            draw_sec_title(mut v, "sec_fill", "Appearance")
+            draw_stepper_row(mut v, "st_rad", "Radius", "${fmt_whole(nd.radius)} pt", .AdjustRadius(-2.0), .AdjustRadius(2.0))
 
             v.row("fill_hex_row", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 6.0, align: .Center }) { mut v =>
-                let sw_c = parse_hex_color(nd.bg_hex) ?? col_input_bg()
-                let sw_st = v.style(ui.Style { radius: 3.0, border_w: 1.0, border: .Some(col_border()), bg: .Some(sw_c) })
+                let sw_c = parse_hex_color(nd.bg_hex) ?? col_bg()
+                let sw_st = v.style(ui.Style { radius: 6.0, border_w: 1.0, border: .Some(col_border_hi()), bg: .Some(sw_c) })
                 v.rect("bg_sw", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 24.0 }, style: sw_st })
                 v.field("f_bg_${nd.id}", "Fill #HEX", nd.bg_hex, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 28.0 }, style: fld_st }) { move next => .EditNodeBgHex(move next) }
                 draw_small_pill(mut v, "bd_tog", if nd.border_w > 0.0 { "1px" } else { "0px" }, nd.border_w > 0.0, 42.0, .ToggleBorder)
             }
 
-            // Official blood-lang.org color swatches
-            v.row("swatches", ui.Box { w: .Fill, h: .Fixed { pt: 22.0 }, gap: 6.0, align: .Center }) { mut v =>
-                let colors = ["#0A0A0A", "#131211", "#DC1F3A", "#FF4258", "#D1BC8C", "#A8A195", "none"]
+            // High Contrast Dark palette swatches
+            v.row("swatches", ui.Box { w: .Fill, h: .Fixed { pt: 22.0 }, gap: 5.0, align: .Center }) { mut v =>
+                let colors = ["#000000", "#0d0d0d", "#141414", "#ff6b63", "#ffffff", "#80ffa0", "#ffd166", "#ff9992"]
                 for ci in 0..colors.len() {
                     let hx = colors[ci]
-                    let cval = parse_hex_color(hx) ?? col_canvas_bg()
+                    let cval = parse_hex_color(hx) ?? col_bg()
                     let cst = v.style(ui.Style {
-                        radius: 3.0
+                        radius: 4.0
                         border_w: 1.0
-                        border: .Some(if nd.bg_hex == hx { col_text_white() } else { col_border() })
+                        border: .Some(if nd.bg_hex == hx { col_text() } else { col_border_hi() })
                         bg: .Some(cval)
                     })
-                    v.row_ix(ci, ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 20.0 }, style: cst }) { mut v =>
+                    v.row_ix(ci, ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 20.0 }, style: cst }) { mut v =>
                         v.on_click(.EditNodeBgHex(hx.clone()))
                     }
                 }
@@ -1088,7 +1308,7 @@ priv fn draw_design_tab(s: AppState, mut v: ui.View<Msg>) {
             // Typography & Content
             if !(node_is_container(nd.kind)) && !(nd.kind is .Divider) {
                 v.rect("d_div4", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: div_st })
-                draw_sec_title(mut v, "sec_txt", "TYPOGRAPHY & TEXT")
+                draw_sec_title(mut v, "sec_txt", "Typography")
                 v.field("f_txt_${nd.id}", "Content text", nd.text, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 28.0 }, style: fld_st }) { move next => .EditNodeText(move next) }
 
                 v.row("font_sz_r", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, gap: 4.0, align: .Center, justify: .SpaceBetween }) { mut v =>
@@ -1100,116 +1320,117 @@ priv fn draw_design_tab(s: AppState, mut v: ui.View<Msg>) {
                 }
                 v.row("font_wt_r", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, gap: 4.0, align: .Center, justify: .SpaceBetween }) { mut v =>
                     draw_small_pill(mut v, "fw0", "Reg", nd.font_weight == 0u8, 60.0, .SetFontWeight(0u8))
-                    draw_small_pill(mut v, "fw1", "Med", nd.font_weight == 1u8 || nd.font_weight == 2u8, 60.0, .SetFontWeight(2u8))
+                    draw_small_pill(mut v, "fw1", "Med", nd.font_weight == 1u8, 60.0, .SetFontWeight(1u8))
+                    draw_small_pill(mut v, "fw2", "Semi", nd.font_weight == 2u8, 60.0, .SetFontWeight(2u8))
                     draw_small_pill(mut v, "fw3", "Bold", nd.font_weight == 3u8, 60.0, .SetFontWeight(3u8))
-                    draw_small_pill(mut v, "fw4", "Mono", nd.font_weight == 4u8, 60.0, .SetFontWeight(4u8))
                 }
 
                 v.row("ink_hex_row", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 6.0, align: .Center }) { mut v =>
-                    let tsw = parse_hex_color(nd.text_hex) ?? col_text_hi()
-                    let tsw_st = v.style(ui.Style { radius: 3.0, border_w: 1.0, border: .Some(col_border()), bg: .Some(tsw) })
+                    let tsw = parse_hex_color(nd.text_hex) ?? col_text()
+                    let tsw_st = v.style(ui.Style { radius: 6.0, border_w: 1.0, border: .Some(col_border_hi()), bg: .Some(tsw) })
                     v.rect("tx_sw", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 24.0 }, style: tsw_st })
                     v.field("f_txc_${nd.id}", "Text #HEX", nd.text_hex, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 28.0 }, style: fld_st }) { move next => .EditNodeTextHex(move next) }
                 }
             }
 
-            // Full-Stack Button -> Msg + @derive(http.Api) Backend Binding
+            // Button Backend Wiring
             if nd.kind is .Button {
                 v.rect("d_div5", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: div_st })
-                draw_sec_title(mut v, "sec_act", "INTERACTION & BACKEND WIRING")
+                draw_sec_title(mut v, "sec_act", "Backend action")
                 v.field("f_act_${nd.id}", "Msg variant", nd.action_msg, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 28.0 }, style: fld_st }) { move next => .EditNodeAction(move next) }
 
-                v.text("rt_cap", "Bind @derive(http.Api) Endpoint:", lbl_st)
-                draw_small_pill(mut v, "br_none", "UI State Only (no HTTP call)", nd.route_idx < 0, 260.0, .BindRoute(-1))
+            v.row("br_none_w", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                draw_small_pill(mut v, "br_none", "UI state only", nd.route_idx < 0, 260.0, .BindRoute(-1))
+            }
                 for ri in 0..s.doc.routes.len() {
                     let rt = s.doc.routes[ri].clone()
                     let active = nd.route_idx == ri.to_i64()
                     let rst = v.style(ui.Style {
-                        radius: 3.0
+                        radius: 6.0
                         border_w: 1.0
-                        border: .Some(if active { col_gold() } else { col_border() })
-                        bg: .Some(if active { col_gold_bg() } else { col_pill_bg() })
-                        hover_bg: .Some(if active { col_gold_bg() } else { col_pill_hover() })
-                        color: .Some(if active { col_gold() } else { col_text_mid() })
-                        font: ui.Font.aligned(11.0, ui.FACE_MONO, .Left)
+                        border: .Some(if active { col_warn() } else { col_border() })
+                        bg: .Some(if active { col_warn_bg() } else { col_raised() })
+                        hover_bg: .Some(if active { col_warn_bg() } else { col_raised_hover() })
+                        color: .Some(if active { col_warn() } else { col_text_muted() })
+                        font: geo_font_aligned(11.0, 1u8, .Left)
                         pad: ui.Insets.xy(8.0, 4.0)
                     })
-                    v.button_box("br_$ri", "${rt.method} ${rt.path} -> ${rt.fn_name}()", .Fill, .Fixed { pt: 26.0 }, rst, .BindRoute(ri.to_i64()))
+                    v.button_box("br_$ri", "${rt.method} ${rt.path}", .Fill, .Fixed { pt: 26.0 }, rst, .BindRoute(ri.to_i64()))
                 }
             }
 
-            // Bottom Figma-style Quick Export block right inside Design Inspector!
+            // Quick Export
             v.rect("d_div_exp", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: div_st })
-            draw_sec_title(mut v, "sec_qexp", "QUICK EXPORT TARGETS")
+            draw_sec_title(mut v, "sec_qexp", "Export")
             v.row("qexp_r1", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 4.0, justify: .SpaceBetween }) { mut v =>
-                draw_small_pill(mut v, "qe_bl", ".blood", s.export_format is .BloodSource, 62.0, .QuickExportFormat(.BloodSource))
-                draw_small_pill(mut v, "qe_ex", ".exe", s.export_format is .NativeExe, 62.0, .QuickExportFormat(.NativeExe))
-                draw_small_pill(mut v, "qe_wb", "Wasm", s.export_format is .WebWasm, 64.0, .QuickExportFormat(.WebWasm))
-                draw_small_pill(mut v, "qe_pn", "PNG", s.export_format is .Png, 62.0, .QuickExportFormat(.Png))
+                draw_small_pill(mut v, "qe_bl", ".blood", s.export_format is .BloodSource, 60.0, .QuickExportFormat(.BloodSource))
+                draw_small_pill(mut v, "qe_ex", ".exe", s.export_format is .NativeExe, 60.0, .QuickExportFormat(.NativeExe))
+                draw_small_pill(mut v, "qe_wb", "Wasm", s.export_format is .WebWasm, 62.0, .QuickExportFormat(.WebWasm))
+                draw_small_pill(mut v, "qe_pn", "PNG", s.export_format is .Png, 60.0, .QuickExportFormat(.Png))
             }
             v.row("qexp_r2", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 4.0, justify: .SpaceBetween }) { mut v =>
-                draw_small_pill(mut v, "qe_wp", "WebP", s.export_format is .Webp, 62.0, .QuickExportFormat(.Webp))
-                draw_small_pill(mut v, "qe_jp", "JPG", s.export_format is .Jpg, 62.0, .QuickExportFormat(.Jpg))
-                draw_small_pill(mut v, "qe_bm", "BMP", s.export_format is .Bmp, 64.0, .QuickExportFormat(.Bmp))
-                draw_small_pill(mut v, "qe_sv", "SVG", s.export_format is .Svg, 62.0, .QuickExportFormat(.Svg))
+                draw_small_pill(mut v, "qe_wp", "WebP", s.export_format is .Webp, 60.0, .QuickExportFormat(.Webp))
+                draw_small_pill(mut v, "qe_jp", "JPG", s.export_format is .Jpg, 60.0, .QuickExportFormat(.Jpg))
+                draw_small_pill(mut v, "qe_bm", "BMP", s.export_format is .Bmp, 62.0, .QuickExportFormat(.Bmp))
+                draw_small_pill(mut v, "qe_sv", "SVG", s.export_format is .Svg, 60.0, .QuickExportFormat(.Svg))
             }
         }
     }
 }
 
 priv fn draw_backend_tab(s: AppState, mut v: ui.View<Msg>) {
-    let div_st = v.style(ui.Style { bg: .Some(col_divider()) })
+    let div_st = v.style(ui.Style { bg: .Some(col_border()) })
     let fld_st = v.style(ui.Style {
         pad: ui.Insets.xy(8.0, 3.0)
-        radius: 3.0
+        radius: 6.0
         border_w: 1.0
         border: .Some(col_border())
-        bg: .Some(col_input_bg())
-        color: .Some(col_text_hi())
-        font: ui.Font.sized(11.5, ui.FACE_MONO)
+        bg: .Some(col_bg())
+        color: .Some(col_text())
+        font: geo_font(11.5, 0u8)
     })
     let add_st = v.style(ui.Style {
-        radius: 3.0
-        bg: .Some(col_sel_row())
-        hover_bg: .Some(col_crimson())
+        radius: 6.0
+        bg: .Some(col_sel_bg())
+        hover_bg: .Some(col_accent())
         border_w: 1.0
-        border: .Some(col_crimson())
-        color: .Some(col_text_white())
-        font: ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center)
+        border: .Some(col_accent())
+        color: .Some(col_text())
+        font: geo_font_aligned(11.0, 2u8, .Center)
     })
     let del_st = v.style(ui.Style {
-        radius: 3.0
+        radius: 5.0
         border_w: 1.0
         border: .Some(col_border())
-        bg: .Some(col_pill_bg())
-        hover_bg: .Some(col_pill_hover())
-        color: .Some(col_text_mid())
-        font: ui.Font.aligned(11.0, ui.FACE_BOLD, .Center)
+        bg: .Some(col_raised())
+        hover_bg: .Some(col_sel_bg())
+        color: .Some(col_danger())
+        font: geo_font_aligned(11.0, 2u8, .Center)
     })
 
     v.scroll("back_scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.col("back_col", ui.Box { w: .Fill, h: .Hug, gap: 10.0, pad: ui.Insets.all(12.0) }) { mut v =>
-            draw_sec_title(mut v, "bk_mod", "FULL-STACK .BLOOD MODULE")
+            draw_sec_title(mut v, "bk_mod", "Module")
             v.field("f_ns", "namespace", s.doc.app_ns, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 28.0 }, style: fld_st }) { move next => .EditAppNs(move next) }
             v.field("f_wt", "Window title", s.doc.window_title, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 28.0 }, style: fld_st }) { move next => .EditWinTitle(move next) }
 
             v.rect("bk_div1", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: div_st })
 
-            draw_sec_title(mut v, "bk_sql", "BSQLITE MODEL (@DERIVE(SQL.ROW))")
+            draw_sec_title(mut v, "bk_sql", "bsqlite model")
             v.field("f_mdl", "Struct name", s.doc.model_name, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 28.0 }, style: fld_st }) { move next => .EditModelName(move next) }
 
             for i in 0..s.doc.db_fields.len() {
                 let df = s.doc.db_fields[i].clone()
                 let row_st = v.style(ui.Style {
-                    radius: 3.0
+                    radius: 6.0
                     border_w: 1.0
-                    border: .Some(col_divider())
-                    bg: .Some(col_input_bg())
+                    border: .Some(col_border())
+                    bg: .Some(col_bg())
                     pad: ui.Insets.xy(8.0, 4.0)
                 })
-                let col_txt = v.style(ui.Style { color: .Some(col_text_hi()), font: ui.Font.sized(11.0, ui.FACE_MONO) })
-                let ty_txt = v.style(ui.Style { color: .Some(col_gold()), font: ui.Font.sized(11.0, ui.FACE_MONO) })
-                v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, align: .Center, justify: .SpaceBetween, style: row_st }) { mut v =>
+                let col_txt = v.style(ui.Style { color: .Some(col_text()), font: geo_font(11.5, 0u8) })
+                let ty_txt = v.style(ui.Style { color: .Some(col_warn()), font: geo_font(11.0, 1u8) })
+                v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, justify: .SpaceBetween, style: row_st }) { mut v =>
                     v.text("cn", df.name, col_txt)
                     v.row("cr", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
                         v.text("ct", df.ty, ty_txt)
@@ -1218,15 +1439,15 @@ priv fn draw_backend_tab(s: AppState, mut v: ui.View<Msg>) {
                 }
             }
             v.row("add_cols_r", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 4.0 }) { mut v =>
-                v.button_box("ac_str", "+ str", .Fixed { pt: 84.0 }, .Fixed { pt: 24.0 }, add_st, .AddDbColumn("str"))
-                v.button_box("ac_i64", "+ i64", .Fixed { pt: 84.0 }, .Fixed { pt: 24.0 }, add_st, .AddDbColumn("i64"))
-                v.button_box("ac_bl", "+ bool", .Fixed { pt: 84.0 }, .Fixed { pt: 24.0 }, add_st, .AddDbColumn("bool"))
+                v.button_box("ac_str", "+ str", .Fill, .Fixed { pt: 24.0 }, add_st, .AddDbColumn("str"))
+                v.button_box("ac_i64", "+ i64", .Fill, .Fixed { pt: 24.0 }, add_st, .AddDbColumn("i64"))
+                v.button_box("ac_bl", "+ bool", .Fill, .Fixed { pt: 24.0 }, add_st, .AddDbColumn("bool"))
             }
 
             v.rect("bk_div2", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: div_st })
 
             v.row("api_hdr_r", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
-                draw_sec_title(mut v, "bk_api", "HTTP ROUTES (@DERIVE(HTTP.API))")
+                draw_sec_title(mut v, "bk_api", "HTTP routes")
                 v.button_box("add_rt", "+ Route", .Fixed { pt: 68.0 }, .Fixed { pt: 24.0 }, add_st, .AddApiRoute)
             }
             v.field("f_svc", "Service name", s.doc.service_name, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 28.0 }, style: fld_st }) { move next => .EditServiceName(move next) }
@@ -1234,24 +1455,24 @@ priv fn draw_backend_tab(s: AppState, mut v: ui.View<Msg>) {
             for ri in 0..s.doc.routes.len() {
                 let rt = s.doc.routes[ri].clone()
                 let card_st = v.style(ui.Style {
-                    radius: 4.0
+                    radius: 8.0
                     border_w: 1.0
                     border: .Some(col_border())
-                    bg: .Some(col_pill_bg())
+                    bg: .Some(col_raised())
                     pad: ui.Insets.all(8.0)
                 })
                 let m_col = if rt.method == "POST" {
-                    col_crimson()
+                    col_accent()
                 } else if rt.method == "DELETE" {
-                    col_crimson_pr()
+                    col_danger()
                 } else {
-                    col_gold_bd()
+                    col_ok()
                 }
                 let m_st = v.style(ui.Style {
-                    radius: 3.0
+                    radius: 5.0
                     bg: .Some(m_col)
-                    color: .Some(col_text_white())
-                    font: ui.Font.aligned(10.0, ui.FACE_BOLD, .Center)
+                    color: .Some(col_bg())
+                    font: geo_font_aligned(10.0, 3u8, .Center)
                 })
                 v.col("rt_card_$ri", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: card_st }) { mut v =>
                     v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, gap: 6.0, align: .Center, justify: .SpaceBetween }) { mut v =>
@@ -1266,35 +1487,34 @@ priv fn draw_backend_tab(s: AppState, mut v: ui.View<Msg>) {
     }
 }
 
-// Six-ink syntax highlighter matching `blood-lang.org` (`landing.css` `.tk-k`, `.tk-a`, `.tk-s`, `.tk-c`)
 priv fn draw_code_tab(s: AppState, mut v: ui.View<Msg>) {
     let code = export_blood(s.doc)
     let lines = code.lines()
 
     let hdr_st = v.style(ui.Style { pad: ui.Insets.xy(12.0, 8.0) })
     let btn_st = v.style(ui.Style {
-        radius: 3.0
-        bg: .Some(col_crimson())
-        hover_bg: .Some(col_crimson_hv())
-        color: .Some(col_text_white())
-        font: ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center)
+        radius: 6.0
+        bg: .Some(col_accent())
+        hover_bg: .Some(col_accent_hv())
+        color: .Some(col_bg())
+        font: geo_font_aligned(11.0, 3u8, .Center)
     })
-    let meta_st = v.style(ui.Style { color: .Some(col_text_mid()), font: ui.Font.sized(10.5, ui.FACE_MONO) })
+    let meta_st = v.style(ui.Style { color: .Some(col_text_muted()), font: geo_font(11.0, 1u8) })
 
-    v.row("code_hdr", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, align: .Center, justify: .SpaceBetween, style: hdr_st }) { mut v =>
-        v.text("cl_cnt", "${s.doc.file_name} (${lines.len()} lines)", meta_st)
-        v.button_box("exp_now", "Export...", .Fixed { pt: 76.0 }, .Fixed { pt: 24.0 }, btn_st, .ToggleExportModal)
+    v.row("code_hdr", ui.Box { w: .Fill, h: .Fixed { pt: 38.0 }, align: .Center, justify: .SpaceBetween, style: hdr_st }) { mut v =>
+        v.text("cl_cnt", "${s.doc.file_name}  ${lines.len()} lines", meta_st)
+        v.button_box("exp_now", "Export", .Fixed { pt: 68.0 }, .Fixed { pt: 24.0 }, btn_st, .ToggleExportModal)
     }
 
     let box_st = v.style(ui.Style {
-        bg: .Some(col_canvas_bg())
-        pad: ui.Insets.all(10.0)
+        bg: .Some(col_bg())
+        pad: ui.Insets.all(12.0)
     })
-    let kw_st = v.style(ui.Style { color: .Some(col_crimson_bright()), font: ui.Font.sized(10.5, ui.FACE_MONO) }) // .tk-k
-    let cm_st = v.style(ui.Style { color: .Some(col_text_dim()), font: ui.Font.sized(10.5, ui.FACE_MONO) })       // .tk-c
-    let at_st = v.style(ui.Style { color: .Some(col_text_white()), font: ui.Font.sized(10.5, ui.FACE_MONO) })     // .tk-a
-    let st_st = v.style(ui.Style { color: .Some(col_gold()), font: ui.Font.sized(10.5, ui.FACE_MONO) })           // .tk-s
-    let pl_st = v.style(ui.Style { color: .Some(col_text_hi()), font: ui.Font.sized(10.5, ui.FACE_MONO) })
+    let kw_st = v.style(ui.Style { color: .Some(col_accent()), font: geo_font(11.0, 1u8) })
+    let cm_st = v.style(ui.Style { color: .Some(col_text_dim()), font: geo_font(11.0, 0u8) })
+    let at_st = v.style(ui.Style { color: .Some(col_ok()), font: geo_font(11.0, 1u8) })
+    let st_st = v.style(ui.Style { color: .Some(col_warn()), font: geo_font(11.0, 0u8) })
+    let pl_st = v.style(ui.Style { color: .Some(col_text()), font: geo_font(11.0, 0u8) })
 
     v.scroll("code_scroll", ui.Box { w: .Fill, h: .Fill, style: box_st }) { mut v =>
         v.col("code_lines", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
@@ -1324,15 +1544,15 @@ priv fn draw_code_tab(s: AppState, mut v: ui.View<Msg>) {
 }
 
 priv fn draw_right_inspector(s: AppState, mut v: ui.View<Msg>) {
-    let side_st = v.style(ui.Style { bg: .Some(col_panel_bg()) })
-    let div_st = v.style(ui.Style { bg: .Some(col_divider()) })
+    let side_st = v.style(ui.Style { bg: .Some(col_surface()) })
+    let div_st = v.style(ui.Style { bg: .Some(col_border()) })
 
-    v.col("right_panel", ui.Box { w: .Fixed { pt: 292.0 }, h: .Fill, style: side_st }) { mut v =>
+    v.col("right_panel", ui.Box { w: .Fixed { pt: s.right_panel_w }, h: .Fill, style: side_st }) { mut v =>
         let tab_st = v.style(ui.Style { pad: ui.Insets.xy(10.0, 6.0) })
         v.row("r_tabs", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, gap: 4.0, align: .Center, style: tab_st }) { mut v =>
             draw_small_pill(mut v, "rt_d", "Design", s.right_tab is .Design, 84.0, .SetRightTab(.Design))
             draw_small_pill(mut v, "rt_b", "Backend", s.right_tab is .Backend, 86.0, .SetRightTab(.Backend))
-            draw_small_pill(mut v, "rt_c", "Code (.blood)", s.right_tab is .Code, 94.0, .SetRightTab(.Code))
+            draw_small_pill(mut v, "rt_c", "Code", s.right_tab is .Code, 84.0, .SetRightTab(.Code))
         }
         v.rect("rdiv0", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: div_st })
 
@@ -1344,54 +1564,52 @@ priv fn draw_right_inspector(s: AppState, mut v: ui.View<Msg>) {
     }
 }
 
-// ---- 5. MULTI-TARGET EXPORT POPOVER MODAL (Top-Right Overlay) ----
+// ---- 5. EXPORT MODAL ----
 priv fn draw_export_format_option(s: AppState, mut v: ui.View<Msg>, key: str, fmt: ExportFormat) {
     let active = s.export_format == fmt
     let st = v.style(ui.Style {
-        radius: 3.0
+        radius: 6.0
         border_w: 1.0
-        border: .Some(if active { col_crimson() } else { col_border() })
-        hover_border: .Some(if active { col_crimson_bright() } else { col_border_hi() })
-        bg: .Some(if active { col_sel_row() } else { col_pill_bg() })
-        hover_bg: .Some(if active { col_sel_row() } else { col_pill_hover() })
-        color: .Some(if active { col_text_white() } else { col_text_hi() })
-        font: ui.Font.aligned(11.5, if active { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, .Left)
+        border: .Some(if active { col_accent() } else { col_border() })
+        hover_border: .Some(if active { col_accent_hv() } else { col_border_hi() })
+        bg: .Some(if active { col_sel_bg() } else { col_raised() })
+        hover_bg: .Some(if active { col_sel_bg() } else { col_raised_hover() })
+        color: .Some(if active { col_text() } else { col_text_muted() })
+        font: geo_font_aligned(11.5, if active { 2u8 } else { 0u8 }, .Left)
         pad: ui.Insets.xy(10.0, 5.0)
     })
-    v.button_box(key, export_format_label(fmt), .Fixed { pt: 172.0 }, .Fixed { pt: 28.0 }, st, .SelectExportFormat(fmt))
+    v.button_box(key, export_format_label(fmt), .Fixed { pt: 172.0 }, .Fixed { pt: 30.0 }, st, .SelectExportFormat(fmt))
 }
 
 priv fn draw_export_modal(s: AppState, mut v: ui.View<Msg>) {
     let backdrop_st = v.style(ui.Style {
         overlay: true
         blocks_input: true
-        bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.58))
-        pad: ui.Insets { left: 0.0, top: 48.0, right: 16.0, bottom: 0.0 }
+        bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.72))
+        pad: ui.Insets { left: 0.0, top: 46.0, right: 16.0, bottom: 0.0 }
     })
     let card_st = v.style(ui.Style {
-        radius: 6.0
+        radius: 8.0
         border_w: 1.0
         border: .Some(col_border_hi())
-        bg: .Some(col_panel_bg())
+        bg: .Some(col_surface())
         pad: ui.Insets.all(16.0)
     })
-    let div_st = v.style(ui.Style { bg: .Some(col_divider()) })
-    let sub_st = v.style(ui.Style { color: .Some(col_text_mid()), font: ui.Font.sized(11.0, ui.FACE_REGULAR) })
-    let cat_st = v.style(ui.Style { color: .Some(col_gold()), font: ui.Font.sized(10.0, ui.FACE_MONO) })
+    let div_st = v.style(ui.Style { bg: .Some(col_border()) })
+    let sub_st = v.style(ui.Style { color: .Some(col_text_muted()), font: geo_font(11.5, 0u8) })
+    let cat_st = v.style(ui.Style { color: .Some(col_warn()), font: geo_font(10.5, 2u8) })
 
     v.col("export_backdrop", ui.Box { w: .Fill, h: .Fill, align: .End, style: backdrop_st }) { mut v =>
         v.col("export_dialog", ui.Box { w: .Fixed { pt: 386.0 }, h: .Hug, gap: 10.0, style: card_st }) { mut v =>
-            // Modal Header
             v.row("em_hdr", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
-                let h_st = v.style(ui.Style { color: .Some(col_text_white()), font: ui.Font.sized(13.5, ui.FACE_BOLD) })
-                v.text("em_t", "Export Project  ·  ${s.doc.file_name}", h_st)
-                draw_small_pill(mut v, "em_x", "Close", false, 54.0, .CloseExportModal)
+                let h_st = v.style(ui.Style { color: .Some(col_text()), font: geo_font(14.0, 3u8) })
+                v.text("em_t", "Export ${s.doc.file_name}", h_st)
+                draw_small_pill(mut v, "em_x", "Close", false, 56.0, .CloseExportModal)
             }
 
             v.rect("em_d0", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: div_st })
 
-            // Category 1: Code, Desktop & WebAssembly
-            v.text("cat_1", "SOURCE, NATIVE BINARY & WEBASSEMBLY", cat_st)
+            v.text("cat_1", "Source, binary, and vector", cat_st)
             v.row("em_r1", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .SpaceBetween }) { mut v =>
                 draw_export_format_option(s, mut v, "ef_blood", .BloodSource)
                 draw_export_format_option(s, mut v, "ef_exe", .NativeExe)
@@ -1401,8 +1619,7 @@ priv fn draw_export_modal(s: AppState, mut v: ui.View<Msg>) {
                 draw_export_format_option(s, mut v, "ef_svg", .Svg)
             }
 
-            // Category 2: GPU Raster Formats
-            v.text("cat_2", "GPU RASTER ARTBOARD RENDER (PKG/IMAGE)", cat_st)
+            v.text("cat_2", "Raster render", cat_st)
             v.row("em_r3", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .SpaceBetween }) { mut v =>
                 draw_export_format_option(s, mut v, "ef_png", .Png)
                 draw_export_format_option(s, mut v, "ef_webp", .Webp)
@@ -1412,14 +1629,13 @@ priv fn draw_export_modal(s: AppState, mut v: ui.View<Msg>) {
                 draw_export_format_option(s, mut v, "ef_bmp", .Bmp)
             }
 
-            // Raster resolution scale (1x / 2x Retina)
             let is_raster = (s.export_format is .Png) || (s.export_format is .Webp) || (s.export_format is .Jpg) || (s.export_format is .Bmp)
             if is_raster {
                 v.row("scale_row", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
-                    v.text("sc_l", "Raster Scale", sub_st)
+                    v.text("sc_l", "Scale", sub_st)
                     v.row("sc_b", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
-                        draw_small_pill(mut v, "sc_1x", "1x (680x440)", s.export_scale == 1u8, 102.0, .SetExportScale(1u8))
-                        draw_small_pill(mut v, "sc_2x", "2x (1360x880)", s.export_scale == 2u8, 108.0, .SetExportScale(2u8))
+                        draw_small_pill(mut v, "sc_1x", "1x", s.export_scale == 1u8, 60.0, .SetExportScale(1u8))
+                        draw_small_pill(mut v, "sc_2x", "2x", s.export_scale == 2u8, 60.0, .SetExportScale(2u8))
                     }
                 }
             }
@@ -1428,15 +1644,15 @@ priv fn draw_export_modal(s: AppState, mut v: ui.View<Msg>) {
             v.text("ef_desc", export_format_desc(s.export_format), sub_st)
 
             let go_st = v.style(ui.Style {
-                radius: 4.0
-                bg: .Some(col_crimson())
-                hover_bg: .Some(col_crimson_hv())
-                pressed_bg: .Some(col_crimson_pr())
-                color: .Some(col_text_white())
-                font: ui.Font.aligned(12.5, ui.FACE_SEMIBOLD, .Center)
+                radius: 6.0
+                bg: .Some(col_accent())
+                hover_bg: .Some(col_accent_hv())
+                pressed_bg: .Some(col_accent_pr())
+                color: .Some(col_bg())
+                font: geo_font_aligned(12.5, 3u8, .Center)
             })
             let ext_up = export_format_ext(s.export_format)
-            v.button_box("em_confirm", "Export .${ext_up}...", .Fill, .Fixed { pt: 34.0 }, go_st, .TriggerExportNow)
+            v.button_box("em_confirm", "Export .${ext_up}", .Fill, .Fixed { pt: 34.0 }, go_st, .TriggerExportNow)
         }
     }
 }
@@ -1453,8 +1669,12 @@ pub fn draw_editor(s: AppState, mut v: ui.View<Msg>) {
         v.key(ui.KeyIn.Escape, ui.Mods {}, .CloseExportModal)
     }
 
-    let root_st = v.style(ui.Style { bg: .Some(col_canvas_bg()) })
+    let root_st = v.style(ui.Style { bg: .Some(col_bg()) })
     let border_st = v.style(ui.Style { bg: .Some(col_border()) })
+    let split_st = v.style(ui.Style {
+        bg: .Some(col_border())
+        hover_bg: .Some(col_accent())
+    })
 
     v.stack("bigma_root", ui.Box { w: .Fill, h: .Fill, style: root_st }) { mut v =>
         v.col("bigma_chrome", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -1463,11 +1683,17 @@ pub fn draw_editor(s: AppState, mut v: ui.View<Msg>) {
 
             v.row("workspace_row", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 draw_left_sidebar(s, mut v)
-                v.rect("left_border", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: border_st })
+                // Draggable left splitter handle
+                v.col("left_splitter", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fill, style: split_st }) { mut v =>
+                    v.on_drag(|ev| .Some(.ResizeLeftPanel(ev)))
+                }
 
                 draw_center_canvas(s, mut v)
 
-                v.rect("right_border", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: border_st })
+                // Draggable right splitter handle
+                v.col("right_splitter", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fill, style: split_st }) { mut v =>
+                    v.on_drag(|ev| .Some(.ResizeRightPanel(ev)))
+                }
                 draw_right_inspector(s, mut v)
             }
         }

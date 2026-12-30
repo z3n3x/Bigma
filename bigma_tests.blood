@@ -1,22 +1,28 @@
-/// Unit & headless UI tests for Bigma round-trip `.blood` serialization, universal `.blood` import,
-/// multi-format SVG & WebAssembly/HTML export, and `blood-lang.org` crimson Figma UI layout.
+/// Unit & headless UI tests for Bigma v0.3:
+/// - Lossless `.blood` round-trip with coordinates (`x_pt`, `y_pt`, `free_pos`)
+/// - Draggable & 8-handle resizable canvas nodes + resizable sidebar splitters
+/// - `.pen` JSON, `.sketch` ZIP, and `.fig` container importers
+/// - OpenPencil-inspired High Contrast Dark UI with top-right `#ff6b63` Export CTA
 namespace bigma
 
-test "lossless round-trip export and import of full-stack .blood document" {
+test "lossless round-trip export and import of full-stack .blood document with coordinates" {
     let doc = default_showcase_doc()
     let src = export_blood(doc)
     assert src.contains("@derive(std.Json, sql.Row")
     assert src.contains("@derive(http.Api)")
-    assert src.contains("#DC1F3A")
+    assert src.contains("#ff6b63")
 
     let re = import_blood("samples/order_desk.blood", src)
     assert re.file_name == "order_desk.blood"
     assert re.nodes.len() == doc.nodes.len()
     assert re.routes.len() == doc.routes.len()
     assert re.db_fields.len() == doc.db_fields.len()
+    assert re.nodes[0].x_pt == 44.0
+    assert re.nodes[0].y_pt == 28.0
+    assert re.nodes[0].free_pos
 }
 
-test "heuristic importer builds Figma layer tree from arbitrary .blood source" {
+test "heuristic importer builds layer tree from arbitrary .blood source" {
     let sample = """
 namespace demo_checklist
 pub struct Item { pub id: i64, pub done: bool }
@@ -32,20 +38,150 @@ pub fn draw( mut v: ui.View<u64> ) {
     assert imported.nodes.len() >= 4u64
 }
 
-test "SVG and WebAssembly HTML bundle generators emit valid artboard documents" {
+test "SVG and WebAssembly HTML bundle generators emit High Contrast Dark theme" {
     let doc = default_showcase_doc()
     let svg = generate_svg_string(doc)
     assert svg.starts_with("<svg ")
     assert svg.contains("Blood Dispatch Desk")
-    assert svg.contains("#DC1F3A")
+    assert svg.contains("#ff6b63")
+    assert svg.contains("Geologica")
 
     let html = generate_web_bundle_html(doc, "order_desk.wasm")
     assert html.contains("<!doctype html>")
     assert html.contains("WebAssembly.instantiateStreaming")
-    assert html.contains("--bs-red:#dc1f3a")
+    assert html.contains("--accent:#ff6b63")
+    assert html.contains("--bg:#000000")
 }
 
-test "Figma editor draws cleanly with top-right crimson Export button and opens Export modal" {
+test "NodeDrag moves nodes freely and resizes across handles while pinning opposite edge" {
+    let s = initial_state()
+    let rect = ui.Rect { x: 100.0, y: 100.0, w: 680.0, h: 440.0 }
+
+    // Drag root frame (+30, +20)
+    let _ = update_editor(mut s, .NodeDrag(1u64, 0u8, ui.DragEvent { kind: .Start, x: 100.0, y: 100.0, start_x: 100.0, start_y: 100.0, dx: 0.0, dy: 0.0, rect }), ui.Cmds.new<Msg>())
+    let _ = update_editor(mut s, .NodeDrag(1u64, 0u8, ui.DragEvent { kind: .Move, x: 130.0, y: 120.0, start_x: 100.0, start_y: 100.0, dx: 30.0, dy: 20.0, rect }), ui.Cmds.new<Msg>())
+    let _ = update_editor(mut s, .NodeDrag(1u64, 0u8, ui.DragEvent { kind: .End, x: 130.0, y: 120.0, start_x: 100.0, start_y: 100.0, dx: 30.0, dy: 20.0, rect }), ui.Cmds.new<Msg>())
+    assert s.doc.nodes[0].x_pt == 74.0
+    assert s.doc.nodes[0].y_pt == 48.0
+
+    // Resize SE handle (+40, +60)
+    let _ = update_editor(mut s, .NodeDrag(1u64, 8u8, ui.DragEvent { kind: .Start, x: 780.0, y: 540.0, start_x: 780.0, start_y: 540.0, dx: 0.0, dy: 0.0, rect }), ui.Cmds.new<Msg>())
+    let _ = update_editor(mut s, .NodeDrag(1u64, 8u8, ui.DragEvent { kind: .Move, x: 820.0, y: 600.0, start_x: 780.0, start_y: 540.0, dx: 40.0, dy: 60.0, rect }), ui.Cmds.new<Msg>())
+    let _ = update_editor(mut s, .NodeDrag(1u64, 8u8, ui.DragEvent { kind: .End, x: 820.0, y: 600.0, start_x: 780.0, start_y: 540.0, dx: 40.0, dy: 60.0, rect }), ui.Cmds.new<Msg>())
+    assert s.doc.nodes[0].w_pt == 720.0
+    assert s.doc.nodes[0].h_pt == 500.0
+
+    // Resize NW handle (+20, +10) keeps bottom-right corner pinned
+    let _ = update_editor(mut s, .NodeDrag(1u64, 5u8, ui.DragEvent { kind: .Start, x: 74.0, y: 48.0, start_x: 74.0, start_y: 48.0, dx: 0.0, dy: 0.0, rect }), ui.Cmds.new<Msg>())
+    let _ = update_editor(mut s, .NodeDrag(1u64, 5u8, ui.DragEvent { kind: .Move, x: 94.0, y: 58.0, start_x: 74.0, start_y: 48.0, dx: 20.0, dy: 10.0, rect }), ui.Cmds.new<Msg>())
+    let _ = update_editor(mut s, .NodeDrag(1u64, 5u8, ui.DragEvent { kind: .End, x: 94.0, y: 58.0, start_x: 74.0, start_y: 48.0, dx: 20.0, dy: 10.0, rect }), ui.Cmds.new<Msg>())
+    assert s.doc.nodes[0].x_pt == 94.0
+    assert s.doc.nodes[0].y_pt == 58.0
+    assert s.doc.nodes[0].w_pt == 700.0
+    assert s.doc.nodes[0].h_pt == 490.0
+
+    // Resizable sidebar splitters
+    let _ = update_editor(mut s, .ResizeLeftPanel(ui.DragEvent { kind: .Start, x: 248.0, y: 0.0, start_x: 248.0, start_y: 0.0, dx: 0.0, dy: 0.0, rect }), ui.Cmds.new<Msg>())
+    let _ = update_editor(mut s, .ResizeLeftPanel(ui.DragEvent { kind: .Move, x: 288.0, y: 0.0, start_x: 248.0, start_y: 0.0, dx: 40.0, dy: 0.0, rect }), ui.Cmds.new<Msg>())
+    assert s.left_panel_w == 288.0
+
+    let _ = update_editor(mut s, .ResizeRightPanel(ui.DragEvent { kind: .Start, x: 1152.0, y: 0.0, start_x: 1152.0, start_y: 0.0, dx: 0.0, dy: 0.0, rect }), ui.Cmds.new<Msg>())
+    let _ = update_editor(mut s, .ResizeRightPanel(ui.DragEvent { kind: .Move, x: 1112.0, y: 0.0, start_x: 1152.0, start_y: 0.0, dx: -40.0, dy: 0.0, rect }), ui.Cmds.new<Msg>())
+    assert s.right_panel_w == 328.0
+}
+
+test "import_pen parses OpenPencil/Pencil JSON design files" {
+    let pen_json = """
+{
+  "version": "2.26",
+  "children": [
+    {
+      "type": "frame",
+      "name": "Login Screen",
+      "x": 24,
+      "y": 16,
+      "width": 420,
+      "height": 320,
+      "layout": "vertical",
+      "gap": 12,
+      "padding": 20,
+      "fill": "#0d0d0d",
+      "children": [
+        { "type": "text", "name": "Heading", "content": "Sign in", "fontSize": 22, "fill": "#ffffff" },
+        { "type": "rectangle", "name": "Submit", "width": 160, "height": 40, "cornerRadius": 6, "fill": "#ff6b63" }
+      ]
+    }
+  ]
+}
+"""
+    let .Ok(doc) = import_pen("login.pen", pen_json) else {
+        assert false
+        return
+    }
+    assert doc.nodes.len() == 3u64
+    assert doc.nodes[0].name == "Login Screen"
+    assert doc.nodes[0].w_pt == 420.0
+    assert doc.nodes[1].text == "Sign in"
+    assert doc.nodes[2].bg_hex == "#ff6b63"
+}
+
+test "import_sketch parses ZIP archive with pages/*.json" {
+    let page_json = """
+{
+  "_class": "page",
+  "name": "Page 1",
+  "layers": [
+    {
+      "_class": "artboard",
+      "name": "CardBoard",
+      "frame": { "x": 0, "y": 0, "width": 500, "height": 300 },
+      "layers": [
+        {
+          "_class": "text",
+          "name": "Title",
+          "frame": { "x": 20, "y": 24, "width": 200, "height": 32 },
+          "attributedString": { "string": "Hello Sketch" }
+        }
+      ]
+    }
+  ]
+}
+"""
+    let arch = zip.Archive.new()
+    let pbytes = std.bytes.of_str(page_json)
+    let _ = try { arch.put("pages/page1.json", pbytes.view_of(), .Stored)?; true } catch { _ => false }
+    let zbytes = arch.to_bytes()
+    let .Ok(doc) = import_sketch("demo.sketch", zbytes.view_of()) else {
+        assert false
+        return
+    }
+    assert doc.nodes.len() == 2u64
+    assert doc.nodes[0].name == "CardBoard"
+    assert doc.nodes[1].text == "Hello Sketch"
+}
+
+test "import_fig rejects invalid headers and handles zstd fig-kiwi container cleanly" {
+    let bad = std.bytes.of_str("not a fig file")
+    assert import_fig("broken.fig", bad.view_of()) is .Err(_)
+
+    // Minimal raw fig-kiwi header with zstd magic payload
+    let raw: Vec<u8> = []
+    let hdr = std.bytes.of_str("fig-kiwi")
+    for i in 0..hdr.len() { raw.push(hdr[i]) }
+    raw.push(101u8); raw.push(0u8); raw.push(0u8); raw.push(0u8)
+    raw.push(4u8); raw.push(0u8); raw.push(0u8); raw.push(0u8)
+    raw.push(0x28u8); raw.push(0xB5u8); raw.push(0x2Fu8); raw.push(0xFDu8)
+    raw.push(4u8); raw.push(0u8); raw.push(0u8); raw.push(0u8)
+    raw.push(0x28u8); raw.push(0xB5u8); raw.push(0x2Fu8); raw.push(0xFDu8)
+    let .Ok(doc) = import_fig("design.fig", raw.view_of()) else {
+        assert false
+        return
+    }
+    assert doc.file_name == "design.fig"
+    assert doc.nodes.len() >= 2u64
+}
+
+test "editor draws cleanly with top-right Export button and opens Export modal" {
     let s = initial_state()
     let w = ui.Scene.open<Msg>(640u64, 1440.0, 880.0)
     let sh = ui.FakeShell {}
@@ -55,7 +191,7 @@ test "Figma editor draws cleanly with top-right crimson Export button and opens 
         assert false
         return
     }
-    assert r.x > 1300.0 && r.y < 40.0 && r.w >= 75.0
+    assert r.x > 1300.0 && r.y < 40.0 && r.w >= 70.0
 
     w.input_with(mut s, .Activate { id: export_id }, draw_editor, update_editor)
     assert s.export_modal_open

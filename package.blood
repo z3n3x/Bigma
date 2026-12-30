@@ -2,7 +2,7 @@
 /// with multi-target export (`.blood`, `.exe`, Web `Wasm + HTML`, Raster `PNG/WebP/JPG/BMP`, and `SVG`).
 Package {
     name: "bigma"
-    version: "0.2.0"
+    version: "0.3.0"
     src: "."
     entry: "bigma.main"
     windows: Windows {
@@ -17,6 +17,7 @@ Package {
         Dep { name: "ui.tokens" }
         Dep { name: "motion" }
         Dep { name: "image" }
+        Dep { name: "zip" }
     ]
     ffi: Ffi {
         symbols: [

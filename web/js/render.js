@@ -6,13 +6,13 @@ import {
 const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
 
 const FACES = {
-  [FACE.regular]: '400 {s}px system-ui,sans-serif',
-  [FACE.medium]: '500 {s}px system-ui,sans-serif',
-  [FACE.semibold]: '600 {s}px system-ui,sans-serif',
-  [FACE.bold]: '700 {s}px system-ui,sans-serif',
-  [FACE.mono]: '400 {s}px ui-monospace,SFMono-Regular,Menlo,monospace',
-  [FACE.light]: '300 {s}px system-ui,sans-serif',
-  [FACE.tabularMono]: '400 {s}px ui-monospace,SFMono-Regular,Menlo,monospace',
+  [FACE.regular]: '400 {s}px "Geologica",sans-serif',
+  [FACE.medium]: '500 {s}px "Geologica",sans-serif',
+  [FACE.semibold]: '600 {s}px "Geologica",sans-serif',
+  [FACE.bold]: '700 {s}px "Geologica",sans-serif',
+  [FACE.mono]: '400 {s}px "Geologica",sans-serif',
+  [FACE.light]: '300 {s}px "Geologica",sans-serif',
+  [FACE.tabularMono]: '400 {s}px "Geologica",sans-serif',
 }
 
 export const load = async path => {

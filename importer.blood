@@ -1,0 +1,1253 @@
+/// Multi-format design file importers for Bigma:
+/// - `.pen`    (Pencil.dev / OpenPencil JSON design document)
+/// - `.sketch` (Sketch ZIP archive with `document.json` and `pages/*.json` via `pkg/zip`)
+/// - `.fig`    (Figma ZIP/`fig-kiwi` container with RFC 1951 inflate + Kiwi `NodeChange` decoder)
+namespace bigma
+
+// ---- Bounded Lightweight JSON DOM (`JVal`) ----
+priv enum JVal {
+    Null
+    Bool(bool)
+    Num(f64)
+    Str(str)
+    Arr(Vec<JVal>)
+    Obj(Vec<(str, JVal)>)
+}
+
+priv struct JCursor {
+    data: [u8]
+    pos: u64 = 0u64
+    depth: u64 = 0u64
+}
+
+priv fn jc_skip_ws(mut c: JCursor) {
+    while c.pos < c.data.len() {
+        let b = c.data[c.pos]
+        if b == ' ' || b == '\t' || b == '\n' || b == '\r' {
+            c.pos += 1u64
+        } else {
+            return
+        }
+    }
+}
+
+priv fn jc_hex_val(b: u8) -> u32 {
+    if b >= '0' && b <= '9' { (b - '0').to_u32() }
+    else if b >= 'a' && b <= 'f' { (b - 'a' + 10u8).to_u32() }
+    else if b >= 'A' && b <= 'F' { (b - 'A' + 10u8).to_u32() }
+    else { 0u32 }
+}
+
+priv fn jc_parse_str(mut c: JCursor) -> str {
+    if c.pos >= c.data.len() || c.data[c.pos] != '"' {
+        return ""
+    }
+    c.pos += 1u64
+    let out: str = ""
+    let start = c.pos
+    while c.pos < c.data.len() {
+        let b = c.data[c.pos]
+        if b == '"' {
+            if c.pos > start {
+                let seg = std.text.from_utf8_slice(c.data[start..c.pos]) catch { _ => "" }
+                out.push(seg)
+            }
+            c.pos += 1u64
+            return out
+        }
+        if b == '\\' {
+            if c.pos > start {
+                let seg = std.text.from_utf8_slice(c.data[start..c.pos]) catch { _ => "" }
+                out.push(seg)
+            }
+            c.pos += 1u64
+            if c.pos >= c.data.len() { return out }
+            let esc = c.data[c.pos]
+            c.pos += 1u64
+            match esc {
+                '"' => out.push("\"")
+                '\\' => out.push("\\")
+                '/' => out.push("/")
+                'n' => out.push("\n")
+                'r' => out.push("\r")
+                't' => out.push("\t")
+                'u' => {
+                    if c.pos + 4u64 <= c.data.len() {
+                        let cp = (jc_hex_val(c.data[c.pos]) << 12u32)
+                            | (jc_hex_val(c.data[c.pos + 1u64]) << 8u32)
+                            | (jc_hex_val(c.data[c.pos + 2u64]) << 4u32)
+                            | jc_hex_val(c.data[c.pos + 3u64])
+                        c.pos += 4u64
+                        if cp < 128u32 {
+                            let bs: [u8; 1] = [cp.to_u8()]
+                            let ch = std.text.from_utf8_slice(bs) catch { _ => "" }
+                            out.push(ch)
+                        } else if cp < 2048u32 {
+                            let bs: [u8; 2] = [
+                                (0xC0u32 | (cp >> 6u32)).to_u8(),
+                                (0x80u32 | (cp & 0x3Fu32)).to_u8(),
+                            ]
+                            let ch = std.text.from_utf8_slice(bs) catch { _ => "" }
+                            out.push(ch)
+                        } else {
+                            let bs: [u8; 3] = [
+                                (0xE0u32 | (cp >> 12u32)).to_u8(),
+                                (0x80u32 | ((cp >> 6u32) & 0x3Fu32)).to_u8(),
+                                (0x80u32 | (cp & 0x3Fu32)).to_u8(),
+                            ]
+                            let ch = std.text.from_utf8_slice(bs) catch { _ => "" }
+                            out.push(ch)
+                        }
+                    }
+                }
+                _ => {
+                    let bs: [u8; 1] = [esc]
+                    let ch = std.text.from_utf8_slice(bs) catch { _ => "" }
+                    out.push(ch)
+                }
+            }
+            start = c.pos
+        } else {
+            c.pos += 1u64
+        }
+    }
+    if c.pos > start {
+        let seg = std.text.from_utf8_slice(c.data[start..c.pos]) catch { _ => "" }
+        out.push(seg)
+    }
+    out
+}
+
+priv fn jc_parse_num(mut c: JCursor) -> f64 {
+    let start = c.pos
+    if c.pos < c.data.len() && (c.data[c.pos] == '-' || c.data[c.pos] == '+') {
+        c.pos += 1u64
+    }
+    while c.pos < c.data.len() {
+        let b = c.data[c.pos]
+        if (b >= '0' && b <= '9') || b == '.' || b == 'e' || b == 'E' || b == '+' || b == '-' {
+            c.pos += 1u64
+        } else {
+            break
+        }
+    }
+    let s = std.text.from_utf8_slice(c.data[start..c.pos]) catch { _ => "0" }
+    std.num.parse_f64(s) catch { _ => 0.0 }
+}
+
+priv fn jc_parse_val(mut c: JCursor) -> JVal {
+    jc_skip_ws(mut c)
+    if c.pos >= c.data.len() || c.depth > 48u64 {
+        return .Null
+    }
+    let b = c.data[c.pos]
+    if b == '"' {
+        return .Str(jc_parse_str(mut c))
+    }
+    if b == '{' {
+        c.pos += 1u64
+        c.depth += 1u64
+        let pairs: Vec<(str, JVal)> = []
+        jc_skip_ws(mut c)
+        while c.pos < c.data.len() && c.data[c.pos] != '}' {
+            jc_skip_ws(mut c)
+            if c.data[c.pos] == '"' {
+                let k = jc_parse_str(mut c)
+                jc_skip_ws(mut c)
+                if c.pos < c.data.len() && c.data[c.pos] == ':' {
+                    c.pos += 1u64
+                }
+                let v = jc_parse_val(mut c)
+                pairs.push((k, move v))
+            } else {
+                c.pos += 1u64
+            }
+            jc_skip_ws(mut c)
+            if c.pos < c.data.len() && c.data[c.pos] == ',' {
+                c.pos += 1u64
+            }
+        }
+        if c.pos < c.data.len() && c.data[c.pos] == '}' {
+            c.pos += 1u64
+        }
+        c.depth -= 1u64
+        return .Obj(move pairs)
+    }
+    if b == '[' {
+        c.pos += 1u64
+        c.depth += 1u64
+        let items: Vec<JVal> = []
+        jc_skip_ws(mut c)
+        while c.pos < c.data.len() && c.data[c.pos] != ']' {
+            let v = jc_parse_val(mut c)
+            items.push(move v)
+            jc_skip_ws(mut c)
+            if c.pos < c.data.len() && c.data[c.pos] == ',' {
+                c.pos += 1u64
+            }
+        }
+        if c.pos < c.data.len() && c.data[c.pos] == ']' {
+            c.pos += 1u64
+        }
+        c.depth -= 1u64
+        return .Arr(move items)
+    }
+    if b == 't' && c.pos + 4u64 <= c.data.len() {
+        c.pos += 4u64
+        return .Bool(true)
+    }
+    if b == 'f' && c.pos + 5u64 <= c.data.len() {
+        c.pos += 5u64
+        return .Bool(false)
+    }
+    if b == 'n' && c.pos + 4u64 <= c.data.len() {
+        c.pos += 4u64
+        return .Null
+    }
+    if (b >= '0' && b <= '9') || b == '-' {
+        return .Num(jc_parse_num(mut c))
+    }
+    c.pos += 1u64
+    .Null
+}
+
+priv fn parse_json_doc(bytes: [u8]) -> JVal {
+    let c = JCursor { data: bytes, pos: 0u64, depth: 0u64 }
+    jc_parse_val(mut c)
+}
+
+priv fn j_get(v: JVal, key: str) -> Option<JVal> {
+    match v {
+        .Obj(pairs) => {
+            for i in 0..pairs.len() {
+                if pairs[i].0 == key {
+                    return .Some(pairs[i].1.clone())
+                }
+            }
+            .None
+        }
+        _ => .None
+    }
+}
+
+priv fn j_str(v: JVal) -> Option<str> {
+    match v {
+        .Str(s) => .Some(s.clone())
+        _ => .None
+    }
+}
+
+priv fn j_num(v: JVal) -> Option<f32> {
+    match v {
+        .Num(n) => .Some(n.to_f32())
+        .Str(s) => {
+            let parsed = std.num.parse_f64(s.trim()) catch { _ => return .None }
+            .Some(parsed.to_f32())
+        }
+        _ => .None
+    }
+}
+
+priv fn j_bool(v: JVal, fb: bool) -> bool {
+    match v {
+        .Bool(b) => b
+        _ => fb
+    }
+}
+
+priv fn j_get_str(v: JVal, key: str) -> Option<str> {
+    let .Some(fv) = j_get(v, key) else { return .None }
+    j_str(fv)
+}
+
+priv fn j_get_num(v: JVal, key: str) -> Option<f32> {
+    let .Some(fv) = j_get(v, key) else { return .None }
+    j_num(fv)
+}
+
+priv fn hex_digit_char(n: u8) -> str {
+    match n & 0x0Fu8 {
+        0u8 => "0"
+        1u8 => "1"
+        2u8 => "2"
+        3u8 => "3"
+        4u8 => "4"
+        5u8 => "5"
+        6u8 => "6"
+        7u8 => "7"
+        8u8 => "8"
+        9u8 => "9"
+        10u8 => "a"
+        11u8 => "b"
+        12u8 => "c"
+        13u8 => "d"
+        14u8 => "e"
+        _ => "f"
+    }
+}
+
+priv fn byte_to_hex(b: u8) -> str {
+    "${hex_digit_char(b >> 4u8)}${hex_digit_char(b & 0x0Fu8)}"
+}
+
+priv fn rgba_f32_to_hex(r: f32, g: f32, b: f32) -> str {
+    let rb = (ui.clamp01(r) * 255.0 + 0.5).to_u64().to_u8()
+    let gb = (ui.clamp01(g) * 255.0 + 0.5).to_u64().to_u8()
+    let bb = (ui.clamp01(b) * 255.0 + 0.5).to_u64().to_u8()
+    "#${byte_to_hex(rb)}${byte_to_hex(gb)}${byte_to_hex(bb)}"
+}
+
+priv fn make_imported_doc_shell(path: str, fname: str, title: str, move nodes: Vec<Node>, next_id: u64) -> BigmaDoc {
+    let stem = sanitize_ident(strip_known_ext(fname), "design_import")
+    BigmaDoc {
+        file_name: fname.clone()
+        file_path: path.clone()
+        app_ns: stem.clone()
+        window_title: title.clone()
+        model_name: "DesignRecord"
+        table_name: "${stem}_items"
+        service_name: "DesignApi"
+        next_id
+        nodes: move nodes
+        db_fields: [
+            DbField { name: "id", ty: "i64", sql_type: "INTEGER PRIMARY KEY" },
+            DbField { name: "name", ty: "str", sql_type: "TEXT NOT NULL" },
+        ]
+        routes: [
+            ApiRoute {
+                method: "GET"
+                path: "/design"
+                fn_name: "get_design"
+                ret_ty: "DesignRecord"
+                summary: "Imported design document"
+            },
+        ]
+        raw_imported_source: ""
+    }
+}
+
+// =========================================================================
+// 1. `.pen` Importer (Pencil.dev / OpenPencil JSON design format)
+// =========================================================================
+priv fn pen_extract_color(v: JVal) -> Option<str> {
+    match v {
+        .Str(s) => {
+            if s.starts_with("#") { .Some(s.clone()) } else { .None }
+        }
+        .Obj(_) => {
+            let .Some(c) = j_get_str(v, "color") else { return .None }
+            if c.starts_with("#") { .Some(c) } else { .None }
+        }
+        .Arr(items) => {
+            for i in 0..items.len() {
+                if pen_extract_color(items[i].clone()) is .Some(hx) {
+                    return .Some(hx)
+                }
+            }
+            .None
+        }
+        _ => .None
+    }
+}
+
+priv fn pen_extract_pad(v: JVal) -> f32 {
+    match v {
+        .Num(n) => n.to_f32()
+        .Arr(items) => {
+            if !items.is_empty() { j_num(items[0].clone()) ?? 0.0 } else { 0.0 }
+        }
+        _ => 0.0
+    }
+}
+
+priv fn pen_walk_node(
+    jv: JVal,
+    parent_id: u64,
+    parent_has_layout: bool,
+    mut nodes: Vec<Node>,
+    mut next_id: u64,
+    depth: u64,
+) {
+    if depth > 16u64 || nodes.len() >= 180u64 {
+        return
+    }
+    let ty = j_get_str(jv.clone(), "type") ?? "frame"
+    let nm = j_get_str(jv.clone(), "name") ?? "${ty}_$next_id"
+    let x = j_get_num(jv.clone(), "x") ?? (if parent_id == 0u64 { 44.0 } else { 0.0 })
+    let y = j_get_num(jv.clone(), "y") ?? (if parent_id == 0u64 { 28.0 } else { 0.0 })
+    let w_val = j_get_num(jv.clone(), "width")
+    let h_val = j_get_num(jv.clone(), "height")
+    let w_str = j_get_str(jv.clone(), "width") ?? ""
+    let h_str = j_get_str(jv.clone(), "height") ?? ""
+    let w_mode: SizeMode = if w_str.starts_with("fill") {
+        .Fill
+    } else if w_str.starts_with("fit") || w_val is .None {
+        if parent_id == 0u64 { .Fixed } else { .Hug }
+    } else {
+        .Fixed
+    }
+    let h_mode: SizeMode = if h_str.starts_with("fill") {
+        .Fill
+    } else if h_str.starts_with("fit") || h_val is .None {
+        if parent_id == 0u64 { .Fixed } else { .Hug }
+    } else {
+        .Fixed
+    }
+    let w_pt = w_val ?? (if parent_id == 0u64 { 680.0 } else { 140.0 })
+    let h_pt = h_val ?? (if parent_id == 0u64 { 440.0 } else { 36.0 })
+    let gap = j_get_num(jv.clone(), "gap") ?? 0.0
+    let pad = if j_get(jv.clone(), "padding") is .Some(pv) { pen_extract_pad(pv) } else { 0.0 }
+    let rad = j_get_num(jv.clone(), "cornerRadius") ?? 0.0
+    let fill_hex = if j_get(jv.clone(), "fill") is .Some(fv) {
+        pen_extract_color(fv) ?? (if ty == "text" { "#ffffff" } else { "none" })
+    } else {
+        if ty == "frame" { "#0d0d0d" } else if ty == "text" { "#ffffff" } else { "none" }
+    }
+    let stroke_hex = "none"
+    let stroke_w: f32 = 0.0
+    if j_get(jv.clone(), "stroke") is .Some(sv) {
+        if j_get(sv.clone(), "fill") is .Some(sf) {
+            stroke_hex = pen_extract_color(sf) ?? "#242424"
+            stroke_w = j_get_num(sv, "thickness") ?? 1.0
+        }
+    }
+
+    let layout_str = j_get_str(jv.clone(), "layout") ?? ""
+    let has_layout = layout_str == "horizontal" || layout_str == "vertical" || layout_str == "row" || layout_str == "column"
+    let kind: NodeKind = match ty {
+        "frame" | "group" => {
+            if parent_id == 0u64 {
+                .Frame
+            } else if layout_str == "horizontal" || layout_str == "row" {
+                .Row
+            } else {
+                .Card
+            }
+        }
+        "rectangle" | "ellipse" => .Card
+        "text" => .Text
+        "icon" | "icon_font" => .Badge
+        _ => .Card
+    }
+    let content = if ty == "text" {
+        j_get_str(jv.clone(), "content") ?? j_get_str(jv.clone(), "text") ?? nm.clone()
+    } else if ty == "icon" || ty == "icon_font" {
+        j_get_str(jv.clone(), "iconFontName") ?? nm.clone()
+    } else {
+        ""
+    }
+    let font_pt = j_get_num(jv.clone(), "fontSize") ?? 13.0
+    let nid = next_id
+    next_id += 1u64
+    let nd = make_node(
+        nid, parent_id, nm, kind,
+        w_mode, w_pt, h_mode, h_pt,
+        gap, pad, rad, stroke_w,
+        if ty == "text" { "none" } else { fill_hex.clone() },
+        stroke_hex,
+        if ty == "text" { fill_hex } else { "#ffffff" },
+        font_pt, 0u8, content, "", -1,
+    )
+    nd.x_pt = if x < 0.0 { 0.0 } else { x }
+    nd.y_pt = if y < 0.0 { 0.0 } else { y }
+    nd.free_pos = (parent_id == 0u64) || !parent_has_layout
+    nd.visible = j_bool(j_get(jv.clone(), "enabled") ?? .Bool(true), true)
+    nodes.push(move nd)
+
+    if j_get(jv, "children") is .Some(.Arr(kids)) {
+        for i in 0..kids.len() {
+            pen_walk_node(kids[i].clone(), nid, has_layout, mut nodes, mut next_id, depth + 1u64)
+        }
+    }
+}
+
+pub fn import_pen(path: str, src: str) -> Result<BigmaDoc, str> {
+    let sb = std.bytes.of_str(src)
+    let root = parse_json_doc(sb.view_of())
+    let .Obj(_) = root.clone() else {
+        return .Err("Invalid .pen JSON document")
+    }
+    let fname = basename_of(path)
+    let nodes: Vec<Node> = []
+    let next_id: u64 = 1u64
+
+    let top_children: Option<Vec<JVal>> = if j_get(root.clone(), "pages") is .Some(.Arr(pages)) {
+        if !pages.is_empty() {
+            if j_get(pages[0].clone(), "children") is .Some(.Arr(ch)) {
+                .Some(ch)
+            } else {
+                .Some(pages)
+            }
+        } else {
+            .None
+        }
+    } else if j_get(root.clone(), "children") is .Some(.Arr(ch)) {
+        .Some(ch)
+    } else {
+        .None
+    }
+
+    // Ensure root node has id 1 (Artboard Frame)
+    let shell = make_node(
+        1u64, 0u64, "Page — $fname", .Frame,
+        .Fixed, 680.0, .Fixed, 440.0,
+        12.0, 20.0, 8.0, 1.0,
+        "#0d0d0d", "#242424", "#ffffff",
+        13.0, 0u8, "", "", -1,
+    )
+    shell.x_pt = 44.0
+    shell.y_pt = 28.0
+    shell.free_pos = true
+
+    match top_children {
+        .Some(kids) => {
+            if kids.len() == 1u64 && (j_get_str(kids[0].clone(), "type") ?? "") == "frame" {
+                pen_walk_node(kids[0].clone(), 0u64, false, mut nodes, mut next_id, 0u64)
+            } else {
+                nodes.push(move shell)
+                next_id = 2u64
+                for i in 0..kids.len() {
+                    pen_walk_node(kids[i].clone(), 1u64, false, mut nodes, mut next_id, 1u64)
+                }
+            }
+        }
+        .None => {
+            nodes.push(move shell)
+            next_id = 2u64
+        }
+    }
+
+    if nodes.is_empty() {
+        return .Err("No layers found in .pen file")
+    }
+    .Ok(make_imported_doc_shell(path, fname, "Imported .pen — $fname", move nodes, next_id))
+}
+
+// =========================================================================
+// 2. `.sketch` Importer (ZIP archive containing `document.json` & `pages/*.json`)
+// =========================================================================
+priv fn sketch_color_hex(cobj: JVal) -> str {
+    let r = j_get_num(cobj.clone(), "red") ?? 0.08
+    let g = j_get_num(cobj.clone(), "green") ?? 0.08
+    let b = j_get_num(cobj, "blue") ?? 0.08
+    rgba_f32_to_hex(r, g, b)
+}
+
+priv fn sketch_walk_layer(
+    jv: JVal,
+    parent_id: u64,
+    mut nodes: Vec<Node>,
+    mut next_id: u64,
+    depth: u64,
+) {
+    if depth > 16u64 || nodes.len() >= 180u64 {
+        return
+    }
+    let cls = j_get_str(jv.clone(), "_class") ?? "group"
+    let nm = j_get_str(jv.clone(), "name") ?? "${cls}_$next_id"
+    let x: f32 = if parent_id == 0u64 { 44.0 } else { 0.0 }
+    let y: f32 = if parent_id == 0u64 { 28.0 } else { 0.0 }
+    let w: f32 = if parent_id == 0u64 { 680.0 } else { 120.0 }
+    let h: f32 = if parent_id == 0u64 { 440.0 } else { 40.0 }
+    if j_get(jv.clone(), "frame") is .Some(fr) {
+        x = j_get_num(fr.clone(), "x") ?? x
+        y = j_get_num(fr.clone(), "y") ?? y
+        w = j_get_num(fr.clone(), "width") ?? w
+        h = j_get_num(fr, "height") ?? h
+    }
+    if w < 8.0 { w = 8.0 }
+    if h < 8.0 { h = 8.0 }
+
+    let fill_hex = if cls == "artboard" { "#0d0d0d" } else { "none" }
+    let border_hex = "#242424"
+    let border_w: f32 = 0.0
+    if j_get(jv.clone(), "style") is .Some(st) {
+        if j_get(st.clone(), "fills") is .Some(.Arr(fills)) {
+            if !fills.is_empty() && j_bool(j_get(fills[0].clone(), "isEnabled") ?? .Bool(true), true) {
+                if j_get(fills[0].clone(), "color") is .Some(fc) {
+                    fill_hex = sketch_color_hex(fc)
+                }
+            }
+        }
+        if j_get(st, "borders") is .Some(.Arr(borders)) {
+            if !borders.is_empty() && j_bool(j_get(borders[0].clone(), "isEnabled") ?? .Bool(true), true) {
+                border_w = j_get_num(borders[0].clone(), "thickness") ?? 1.0
+                if j_get(borders[0].clone(), "color") is .Some(bc) {
+                    border_hex = sketch_color_hex(bc)
+                }
+            }
+        }
+    }
+    let rad = j_get_num(jv.clone(), "fixedRadius") ?? 0.0
+    let kind: NodeKind = match cls {
+        "artboard" | "symbolMaster" => .Frame
+        "group" | "rectangle" | "shapeGroup" | "oval" => .Card
+        "text" => .Text
+        "symbolInstance" => .Badge
+        _ => .Card
+    }
+    let txt = ""
+    let txt_hex = "#ffffff"
+    let font_pt: f32 = 13.0
+    if cls == "text" {
+        if j_get(jv.clone(), "attributedString") is .Some(as_obj) {
+            txt = j_get_str(as_obj, "string") ?? nm.clone()
+        } else {
+            txt = nm.clone()
+        }
+        if j_get(jv.clone(), "style") is .Some(st) {
+            if j_get(st, "textStyle") is .Some(ts) {
+                if j_get(ts, "encodedAttributes") is .Some(ea) {
+                    if j_get(ea.clone(), "MSAttributedStringColorAttribute") is .Some(sc) {
+                        txt_hex = sketch_color_hex(sc)
+                    }
+                    if j_get(ea, "MSAttributedStringFontAttribute") is .Some(fa) {
+                        if j_get(fa, "attributes") is .Some(fat) {
+                            font_pt = j_get_num(fat, "size") ?? 13.0
+                        }
+                    }
+                }
+            }
+        }
+    } else if cls == "symbolInstance" {
+        txt = nm.clone()
+    }
+
+    let nid = next_id
+    next_id += 1u64
+    let nd = make_node(
+        nid, parent_id, nm, kind,
+        .Fixed, w, .Fixed, h,
+        0.0, 0.0, rad, border_w,
+        if cls == "text" { "none" } else { fill_hex },
+        border_hex, txt_hex,
+        font_pt, 0u8, txt, "", -1,
+    )
+    nd.x_pt = if parent_id == 0u64 { 44.0 } else if x < 0.0 { 0.0 } else { x }
+    nd.y_pt = if parent_id == 0u64 { 28.0 } else if y < 0.0 { 0.0 } else { y }
+    nd.free_pos = true
+    nd.visible = j_bool(j_get(jv.clone(), "isVisible") ?? .Bool(true), true)
+    nodes.push(move nd)
+
+    if j_get(jv, "layers") is .Some(.Arr(layers)) {
+        for i in 0..layers.len() {
+            sketch_walk_layer(layers[i].clone(), nid, mut nodes, mut next_id, depth + 1u64)
+        }
+    }
+}
+
+pub fn import_sketch(path: str, bytes: [u8]) -> Result<BigmaDoc, str> {
+    let arch = zip.Archive.from_bytes(bytes) catch {
+        _ => return .Err("Failed to open .sketch ZIP archive")
+    }
+    let opts = zip.Options.default()
+    let entries = arch.entries()
+    let page_path: str = ""
+    for i in 0..entries.len() {
+        let ep = entries[i].path.clone()
+        if page_path.is_empty() && ep.starts_with("pages/") && ep.ends_with(".json") {
+            page_path = ep
+        }
+    }
+    if page_path.is_empty() {
+        return .Err("No pages/*.json found in .sketch file")
+    }
+    let page_bytes = arch.bytes(page_path, opts) catch {
+        _ => return .Err("Could not read page JSON from .sketch archive")
+    }
+    let pval = parse_json_doc(page_bytes.view_of())
+    let fname = basename_of(path)
+    let nodes: Vec<Node> = []
+    let next_id: u64 = 1u64
+
+    if j_get(pval, "layers") is .Some(.Arr(layers)) {
+        if layers.len() == 1u64 && ((j_get_str(layers[0].clone(), "_class") ?? "") == "artboard") {
+            sketch_walk_layer(layers[0].clone(), 0u64, mut nodes, mut next_id, 0u64)
+        } else {
+            let root = make_node(
+                1u64, 0u64, "Sketch Page — $fname", .Frame,
+                .Fixed, 680.0, .Fixed, 440.0,
+                0.0, 16.0, 8.0, 1.0,
+                "#0d0d0d", "#242424", "#ffffff",
+                13.0, 0u8, "", "", -1,
+            )
+            root.x_pt = 44.0
+            root.y_pt = 28.0
+            root.free_pos = true
+            nodes.push(move root)
+            next_id = 2u64
+            for i in 0..layers.len() {
+                sketch_walk_layer(layers[i].clone(), 1u64, mut nodes, mut next_id, 1u64)
+            }
+        }
+    }
+
+    if nodes.is_empty() {
+        return .Err("No layers found in .sketch page")
+    }
+    .Ok(make_imported_doc_shell(path, fname, "Imported .sketch — $fname", move nodes, next_id))
+}
+
+// =========================================================================
+// 3. `.fig` Importer (ZIP or raw `fig-kiwi` / `fig-jam.` / `fig-deck` + Kiwi decoder)
+// =========================================================================
+priv struct KiwiReader {
+    data: [u8]
+    pos: u64 = 0u64
+}
+
+priv fn kw_u8(mut r: KiwiReader) -> u8 {
+    if r.pos >= r.data.len() { return 0u8 }
+    let b = r.data[r.pos]
+    r.pos += 1u64
+    b
+}
+
+priv fn kw_varuint(mut r: KiwiReader) -> u64 {
+    let shift: u64 = 0u64
+    let val: u64 = 0u64
+    for _i in 0..10u64 {
+        if r.pos >= r.data.len() { return val }
+        let b = r.data[r.pos].to_u64()
+        r.pos += 1u64
+        val = val | ((b & 0x7Fu64) << shift)
+        if (b & 0x80u64) == 0u64 {
+            return val
+        }
+        shift += 7u64
+    }
+    val
+}
+
+priv fn kw_varint(mut r: KiwiReader) -> i64 {
+    let u = kw_varuint(mut r)
+    let half = (u >> 1u64).to_i64()
+    if (u & 1u64) != 0u64 { -(half + 1i64) } else { half }
+}
+
+priv fn kw_varfloat(mut r: KiwiReader) -> f32 {
+    let first = kw_u8(mut r).to_u32()
+    if first == 0u32 {
+        return 0.0
+    }
+    if r.pos + 3u64 > r.data.len() {
+        return 0.0
+    }
+    let b1 = kw_u8(mut r).to_u32()
+    let b2 = kw_u8(mut r).to_u32()
+    let b3 = kw_u8(mut r).to_u32()
+    let rot = first | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32)
+    let orig = (rot << 23u32) | (rot >> 9u32)
+    std.f32.from_bits(orig)
+}
+
+priv fn kw_str(mut r: KiwiReader) -> str {
+    let start = r.pos
+    while r.pos < r.data.len() && r.data[r.pos] != 0u8 {
+        r.pos += 1u64
+    }
+    let s = if r.pos > start {
+        std.text.from_utf8_slice(r.data[start..r.pos]) catch { _ => "" }
+    } else {
+        ""
+    }
+    if r.pos < r.data.len() {
+        r.pos += 1u64
+    }
+    s
+}
+
+priv fn read_u32_le(data: [u8], off: u64) -> u64 {
+    if off + 4u64 > data.len() { return 0u64 }
+    data[off].to_u64()
+        | (data[off + 1u64].to_u64() << 8u64)
+        | (data[off + 2u64].to_u64() << 16u64)
+        | (data[off + 3u64].to_u64() << 24u64)
+}
+
+priv struct KiwiField {
+    name: str
+    ty: i64
+    is_array: bool
+    tag: u64
+}
+
+priv struct KiwiDef {
+    name: str
+    kind: u8
+    fields: Vec<KiwiField>
+}
+
+priv fn parse_kiwi_schema(bytes: [u8]) -> Vec<KiwiDef> {
+    let r = KiwiReader { data: bytes, pos: 0u64 }
+    let def_count = kw_varuint(mut r)
+    if def_count > 4096u64 {
+        return []
+    }
+    let defs: Vec<KiwiDef> = []
+    for _i in 0..def_count {
+        let dname = kw_str(mut r)
+        let dkind = kw_u8(mut r)
+        let fcount = kw_varuint(mut r)
+        if fcount > 4096u64 {
+            return defs
+        }
+        let fields: Vec<KiwiField> = []
+        for _j in 0..fcount {
+            let fname = kw_str(mut r)
+            let fty = kw_varint(mut r)
+            let is_arr = kw_u8(mut r) != 0u8
+            let ftag = kw_varuint(mut r)
+            fields.push(KiwiField { name: fname, ty: fty, is_array: is_arr, tag: ftag })
+        }
+        defs.push(KiwiDef { name: dname, kind: dkind, fields: move fields })
+    }
+    defs
+}
+
+priv fn find_kiwi_def(defs: Vec<KiwiDef>, name: str) -> i64 {
+    for i in 0..defs.len() {
+        if defs[i].name == name {
+            return i.to_i64()
+        }
+    }
+    -1
+}
+
+priv fn find_field_by_tag(def: KiwiDef, tag: u64) -> Option<KiwiField> {
+    for i in 0..def.fields.len() {
+        if def.fields[i].tag == tag {
+            return .Some(def.fields[i].clone())
+        }
+    }
+    .None
+}
+
+priv fn skip_kiwi_value(defs: Vec<KiwiDef>, ty: i64, mut r: KiwiReader, depth: u64) {
+    if depth > 24u64 || r.pos >= r.data.len() {
+        return
+    }
+    if ty < 0 {
+        match ty {
+            -1 | -2 => { let _ = kw_u8(mut r) }
+            -3 | -7 => { let _ = kw_varint(mut r) }
+            -4 | -8 => { let _ = kw_varuint(mut r) }
+            -5 => { let _ = kw_varfloat(mut r) }
+            -6 => { let _ = kw_str(mut r) }
+            _ => {}
+        }
+        return
+    }
+    let idx = ty.to_u64()
+    if idx >= defs.len() {
+        return
+    }
+    let def = defs[idx].clone()
+    if def.kind == 0u8 {
+        let _ = kw_varuint(mut r)
+    } else if def.kind == 1u8 {
+        for i in 0..def.fields.len() {
+            let f = def.fields[i].clone()
+            if f.is_array {
+                let cnt = kw_varuint(mut r)
+                for _k in 0..cnt {
+                    skip_kiwi_value(defs, f.ty, mut r, depth + 1u64)
+                }
+            } else {
+                skip_kiwi_value(defs, f.ty, mut r, depth + 1u64)
+            }
+        }
+    } else {
+        for _step in 0..2048u64 {
+            let tag = kw_varuint(mut r)
+            if tag == 0u64 {
+                return
+            }
+            if find_field_by_tag(def, tag) is .Some(f) {
+                if f.is_array {
+                    let cnt = kw_varuint(mut r)
+                    for _k in 0..cnt {
+                        skip_kiwi_value(defs, f.ty, mut r, depth + 1u64)
+                    }
+                } else {
+                    skip_kiwi_value(defs, f.ty, mut r, depth + 1u64)
+                }
+            } else {
+                return
+            }
+        }
+    }
+}
+
+priv struct FigRawNode {
+    sid: u64 = 0u64
+    lid: u64 = 0u64
+    psid: u64 = 0u64
+    plid: u64 = 0u64
+    name: str = ""
+    ty_name: str = "FRAME"
+    x: f32 = 0.0
+    y: f32 = 0.0
+    w: f32 = 120.0
+    h: f32 = 40.0
+    bg_hex: str = "none"
+    rad: f32 = 0.0
+    gap: f32 = 0.0
+    pad: f32 = 0.0
+    stack_mode: u8 = 0u8 // 0=none, 1=horiz, 2=vert
+    text: str = ""
+    font_pt: f32 = 13.0
+    visible: bool = true
+}
+
+priv fn decode_fig_node(defs: Vec<KiwiDef>, nc_idx: u64, mut r: KiwiReader) -> FigRawNode {
+    let out = FigRawNode {}
+    let def = defs[nc_idx].clone()
+    for _step in 0..512u64 {
+        let tag = kw_varuint(mut r)
+        if tag == 0u64 || r.pos >= r.data.len() {
+            return out
+        }
+        let .Some(f) = find_field_by_tag(def, tag) else {
+            return out
+        }
+        let fnm = f.name.clone()
+        if fnm == "name" && f.ty == -6 && !f.is_array {
+            out.name = kw_str(mut r)
+        } else if fnm == "type" && f.ty >= 0 && !f.is_array {
+            let ev = kw_varuint(mut r)
+            let edef = defs[f.ty.to_u64()].clone()
+            for j in 0..edef.fields.len() {
+                if edef.fields[j].tag == ev {
+                    out.ty_name = edef.fields[j].name.clone()
+                }
+            }
+        } else if fnm == "visible" && f.ty == -1 && !f.is_array {
+            out.visible = kw_u8(mut r) != 0u8
+        } else if fnm == "cornerRadius" && f.ty == -5 && !f.is_array {
+            out.rad = kw_varfloat(mut r)
+        } else if (fnm == "stackSpacing" || fnm == "itemSpacing") && f.ty == -5 && !f.is_array {
+            out.gap = kw_varfloat(mut r)
+        } else if fnm == "stackHorizontalPadding" && f.ty == -5 && !f.is_array {
+            out.pad = kw_varfloat(mut r)
+        } else if fnm == "fontSize" && f.ty == -5 && !f.is_array {
+            out.font_pt = kw_varfloat(mut r)
+        } else if fnm == "stackMode" && f.ty >= 0 && !f.is_array {
+            let ev = kw_varuint(mut r)
+            let edef = defs[f.ty.to_u64()].clone()
+            for j in 0..edef.fields.len() {
+                if edef.fields[j].tag == ev {
+                    let sname = edef.fields[j].name.clone()
+                    if sname == "HORIZONTAL" { out.stack_mode = 1u8 }
+                    else if sname == "VERTICAL" { out.stack_mode = 2u8 }
+                }
+            }
+        } else if fnm == "guid" && f.ty >= 0 && !f.is_array {
+            let gdef = defs[f.ty.to_u64()].clone()
+            if gdef.kind == 1u8 && gdef.fields.len() >= 2u64 {
+                out.sid = kw_varuint(mut r)
+                out.lid = kw_varuint(mut r)
+            } else {
+                skip_kiwi_value(defs, f.ty, mut r, 1u64)
+            }
+        } else if fnm == "size" && f.ty >= 0 && !f.is_array {
+            let sdef = defs[f.ty.to_u64()].clone()
+            if sdef.kind == 1u8 && sdef.fields.len() >= 2u64 {
+                out.w = kw_varfloat(mut r)
+                out.h = kw_varfloat(mut r)
+            } else {
+                skip_kiwi_value(defs, f.ty, mut r, 1u64)
+            }
+        } else if fnm == "transform" && f.ty >= 0 && !f.is_array {
+            let tdef = defs[f.ty.to_u64()].clone()
+            if tdef.kind == 1u8 && tdef.fields.len() == 6u64 {
+                let _m00 = kw_varfloat(mut r)
+                let _m01 = kw_varfloat(mut r)
+                out.x = kw_varfloat(mut r)
+                let _m10 = kw_varfloat(mut r)
+                let _m11 = kw_varfloat(mut r)
+                out.y = kw_varfloat(mut r)
+            } else {
+                skip_kiwi_value(defs, f.ty, mut r, 1u64)
+            }
+        } else if fnm == "parentIndex" && f.ty >= 0 && !f.is_array {
+            let pdef = defs[f.ty.to_u64()].clone()
+            if pdef.kind == 1u8 && pdef.fields.len() >= 2u64 {
+                out.psid = kw_varuint(mut r)
+                out.plid = kw_varuint(mut r)
+                let _pos = kw_str(mut r)
+            } else {
+                skip_kiwi_value(defs, f.ty, mut r, 1u64)
+            }
+        } else if fnm == "textData" && f.ty >= 0 && !f.is_array {
+            let td_def = defs[f.ty.to_u64()].clone()
+            if td_def.kind == 2u8 {
+                for _tstep in 0..64u64 {
+                    let ttag = kw_varuint(mut r)
+                    if ttag == 0u64 { break }
+                    if find_field_by_tag(td_def, ttag) is .Some(tf) {
+                        if tf.name == "characters" && tf.ty == -6 && !tf.is_array {
+                            out.text = kw_str(mut r)
+                        } else if tf.is_array {
+                            let cnt = kw_varuint(mut r)
+                            for _k in 0..cnt { skip_kiwi_value(defs, tf.ty, mut r, 2u64) }
+                        } else {
+                            skip_kiwi_value(defs, tf.ty, mut r, 2u64)
+                        }
+                    } else {
+                        break
+                    }
+                }
+            } else {
+                skip_kiwi_value(defs, f.ty, mut r, 1u64)
+            }
+        } else if fnm == "fillPaints" && f.ty >= 0 && f.is_array {
+            let p_cnt = kw_varuint(mut r)
+            let pdef = defs[f.ty.to_u64()].clone()
+            for pi in 0..p_cnt {
+                if pdef.kind == 2u8 {
+                    let pr: f32 = 0.08
+                    let pg: f32 = 0.08
+                    let pb: f32 = 0.08
+                    let got_color = false
+                    for _pstep in 0..64u64 {
+                        let ptag = kw_varuint(mut r)
+                        if ptag == 0u64 { break }
+                        if find_field_by_tag(pdef, ptag) is .Some(pf) {
+                            if pf.name == "color" && pf.ty >= 0 && !pf.is_array {
+                                let cdef = defs[pf.ty.to_u64()].clone()
+                                if cdef.kind == 1u8 && cdef.fields.len() == 4u64 {
+                                    pr = kw_varfloat(mut r)
+                                    pg = kw_varfloat(mut r)
+                                    pb = kw_varfloat(mut r)
+                                    let _pa = kw_varfloat(mut r)
+                                    got_color = true
+                                } else {
+                                    skip_kiwi_value(defs, pf.ty, mut r, 2u64)
+                                }
+                            } else if pf.is_array {
+                                let cnt = kw_varuint(mut r)
+                                for _k in 0..cnt { skip_kiwi_value(defs, pf.ty, mut r, 2u64) }
+                            } else {
+                                skip_kiwi_value(defs, pf.ty, mut r, 2u64)
+                            }
+                        } else {
+                            break
+                        }
+                    }
+                    if pi == 0u64 && got_color {
+                        out.bg_hex = rgba_f32_to_hex(pr, pg, pb)
+                    }
+                } else {
+                    skip_kiwi_value(defs, f.ty, mut r, 1u64)
+                }
+            }
+        } else {
+            if f.is_array {
+                let cnt = kw_varuint(mut r)
+                for _k in 0..cnt {
+                    skip_kiwi_value(defs, f.ty, mut r, 1u64)
+                }
+            } else {
+                skip_kiwi_value(defs, f.ty, mut r, 1u64)
+            }
+        }
+    }
+    out
+}
+
+priv fn is_zstd_magic(b: [u8]) -> bool {
+    b.len() >= 4u64 && b[0] == 0x28u8 && b[1] == 0xB5u8 && b[2] == 0x2Fu8 && b[3] == 0xFDu8
+}
+
+priv fn inflate_raw_chunk(chunk: [u8]) -> Result<Vec<u8>, str> {
+    let opts = std.compress.deflate.Options { max_out: 16_777_216u64, size_hint: 65_536u64 }
+    let res = std.compress.deflate.inflate_consumed(chunk, opts, std.compress.deflate.WINDOW) catch {
+        _ => return .Err("Failed to inflate fig-kiwi chunk")
+    }
+    .Ok(res.bytes)
+}
+
+pub fn import_fig(path: str, bytes: [u8]) -> Result<BigmaDoc, str> {
+    let fname = basename_of(path)
+    let fig_bytes: Vec<u8> = []
+    let meta_title: str = ""
+
+    if bytes.len() >= 4u64 && bytes[0] == 0x50u8 && bytes[1] == 0x4Bu8 && bytes[2] == 0x03u8 && bytes[3] == 0x04u8 {
+        let arch = zip.Archive.from_bytes(bytes) catch {
+            _ => return .Err("Invalid .fig ZIP container")
+        }
+        let zopts = zip.Options.default()
+        let meta_opt: Option<Vec<u8>> = try { .Some(arch.bytes("meta.json", zopts)?) } catch { _ => .None }
+        if meta_opt is .Some(mb) {
+            let mv = parse_json_doc(mb.view_of())
+            if j_get_str(mv, "file_name") is .Some(fnm) {
+                meta_title = fnm
+            }
+        }
+        fig_bytes = arch.bytes("canvas.fig", zopts) catch {
+            _ => return .Err("Missing canvas.fig inside .fig archive")
+        }
+    } else {
+        for i in 0..bytes.len() {
+            fig_bytes.push(bytes[i])
+        }
+    }
+
+    let fb = fig_bytes.view_of()
+    if fb.len() < 16u64 {
+        return .Err("Truncated fig-kiwi header")
+    }
+    let hdr = std.text.from_utf8_slice(fb[0u64..8u64]) catch { _ => "" }
+    if hdr != "fig-kiwi" && hdr != "fig-jam." && hdr != "fig-deck" {
+        return .Err("Unsupported .fig header (expected fig-kiwi)")
+    }
+
+    let schema_len = read_u32_le(fb, 12u64)
+    let schema_start: u64 = 16u64
+    let schema_end = schema_start + schema_len
+    if schema_len == 0u64 || schema_end + 4u64 > fb.len() {
+        return .Err("Malformed fig-kiwi schema chunk")
+    }
+    let data_len = read_u32_le(fb, schema_end)
+    let data_start = schema_end + 4u64
+    let data_end = data_start + data_len
+    if data_end > fb.len() {
+        return .Err("Malformed fig-kiwi data chunk")
+    }
+
+    let schema_chunk = fb[schema_start..schema_end]
+    let data_chunk = fb[data_start..data_end]
+
+    // Handle zstd-compressed fig-kiwi data chunks cleanly using metadata fallback.
+    if is_zstd_magic(data_chunk) || is_zstd_magic(schema_chunk) {
+        let title = if meta_title.is_empty() { fname.clone() } else { meta_title }
+        let nodes: Vec<Node> = []
+        let root = make_node(
+            1u64, 0u64, "Figma — $title", .Frame,
+            .Fixed, 680.0, .Fixed, 440.0,
+            12.0, 20.0, 8.0, 1.0,
+            "#0d0d0d", "#242424", "#ffffff",
+            13.0, 0u8, "", "", -1,
+        )
+        root.x_pt = 44.0
+        root.y_pt = 28.0
+        root.free_pos = true
+        nodes.push(move root)
+        nodes.push(make_node(
+            2u64, 1u64, "Title", .Text,
+            .Hug, 0.0, .Hug, 0.0,
+            0.0, 0.0, 0.0, 0.0,
+            "none", "none", "#ffffff",
+            18.0, 3u8, title.clone(), "", -1,
+        ))
+        nodes.push(make_node(
+            3u64, 1u64, "Zstd Notice", .Text,
+            .Fill, 0.0, .Hug, 0.0,
+            0.0, 0.0, 0.0, 0.0,
+            "none", "none", "#ffd166",
+            12.5, 1u8, "Detected zstd-compressed fig-kiwi payload. Metadata imported; deflate-encoded .fig files decode full layers.", "", -1,
+        ))
+        return .Ok(make_imported_doc_shell(path, fname, title, move nodes, 4u64))
+    }
+
+    let schema_raw = inflate_raw_chunk(schema_chunk)?
+    let data_raw = inflate_raw_chunk(data_chunk)?
+    let defs = parse_kiwi_schema(schema_raw.view_of())
+    let msg_idx = find_kiwi_def(defs, "Message")
+    let nc_idx = find_kiwi_def(defs, "NodeChange")
+    if msg_idx < 0 || nc_idx < 0 {
+        return .Err("fig-kiwi schema missing Message or NodeChange")
+    }
+
+    let raw_nodes: Vec<FigRawNode> = []
+    let mr = KiwiReader { data: data_raw.view_of(), pos: 0u64 }
+    let msg_def = defs[msg_idx.to_u64()].clone()
+    for _step in 0..256u64 {
+        let tag = kw_varuint(mut mr)
+        if tag == 0u64 || mr.pos >= mr.data.len() {
+            break
+        }
+        if find_field_by_tag(msg_def, tag) is .Some(mf) {
+            if mf.name == "nodeChanges" && mf.is_array && mf.ty == nc_idx {
+                let cnt = kw_varuint(mut mr)
+                let limit = if cnt > 160u64 { 160u64 } else { cnt }
+                for _ni in 0..limit {
+                    let rn = decode_fig_node(defs, nc_idx.to_u64(), mut mr)
+                    if !rn.name.is_empty() && rn.ty_name != "DOCUMENT" {
+                        raw_nodes.push(move rn)
+                    }
+                }
+                break
+            } else if mf.is_array {
+                let cnt = kw_varuint(mut mr)
+                for _k in 0..cnt {
+                    skip_kiwi_value(defs, mf.ty, mut mr, 1u64)
+                }
+            } else {
+                skip_kiwi_value(defs, mf.ty, mut mr, 1u64)
+            }
+        } else {
+            break
+        }
+    }
+
+    let nodes: Vec<Node> = []
+    let root_title = if meta_title.is_empty() { fname.clone() } else { meta_title }
+    let root = make_node(
+        1u64, 0u64, "Figma — $root_title", .Frame,
+        .Fixed, 680.0, .Fixed, 440.0,
+        0.0, 16.0, 8.0, 1.0,
+        "#0d0d0d", "#242424", "#ffffff",
+        13.0, 0u8, "", "", -1,
+    )
+    root.x_pt = 44.0
+    root.y_pt = 28.0
+    root.free_pos = true
+    nodes.push(move root)
+
+    let next_id: u64 = 2u64
+    let guid_map: Vec<(u64, u64, u64)> = []
+    for i in 0..raw_nodes.len() {
+        let rn = raw_nodes[i].clone()
+        if rn.ty_name == "CANVAS" {
+            guid_map.push((rn.sid, rn.lid, 1u64))
+        } else {
+            let nid = next_id
+            next_id += 1u64
+            guid_map.push((rn.sid, rn.lid, nid))
+            let pid: u64 = 1u64
+            for g in 0..guid_map.len() {
+                if guid_map[g].0 == rn.psid && guid_map[g].1 == rn.plid {
+                    pid = guid_map[g].2
+                }
+            }
+            let kind: NodeKind = match rn.ty_name {
+                "FRAME" | "GROUP" | "SECTION" | "COMPONENT" | "INSTANCE" => {
+                    if rn.stack_mode == 1u8 { .Row } else { .Card }
+                }
+                "TEXT" => .Text
+                _ => .Card
+            }
+            let w_pt = if rn.w < 12.0 { 120.0 } else { rn.w }
+            let h_pt = if rn.h < 12.0 { 36.0 } else { rn.h }
+            let nd = make_node(
+                nid, pid, rn.name.clone(), kind,
+                .Fixed, w_pt, .Fixed, h_pt,
+                rn.gap, rn.pad, rn.rad, if kind is .Card { 1.0 } else { 0.0 },
+                if kind is .Text { "none" } else if rn.bg_hex == "none" { "#141414" } else { rn.bg_hex.clone() },
+                "#242424",
+                if kind is .Text && rn.bg_hex != "none" { rn.bg_hex } else { "#ffffff" },
+                rn.font_pt, 0u8,
+                if rn.text.is_empty() { rn.name } else { rn.text },
+                "", -1,
+            )
+            nd.x_pt = if rn.x < 0.0 { 0.0 } else { rn.x }
+            nd.y_pt = if rn.y < 0.0 { 0.0 } else { rn.y }
+            nd.free_pos = true
+            nd.visible = rn.visible
+            nodes.push(move nd)
+        }
+    }
+    .Ok(make_imported_doc_shell(path, fname, root_title, move nodes, next_id))
+}

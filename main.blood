@@ -40,19 +40,23 @@ pub layer DropBridge.Live: DropBridge needs { BigmaDropSys } {
 
 priv fn make_agent_dllm_preset() -> BigmaDoc {
     let nodes: Vec<Node> = []
-    nodes.push(make_node(
+    let root = make_node(
         1u64, 0u64, "Desktop — Diffusion LLM Monitor", .Frame,
         .Fixed, 680.0, .Fixed, 440.0,
-        12.0, 18.0, 4.0, 1.0,
-        "#0A0A0A", "#343230", "#EFEDE7",
+        12.0, 18.0, 8.0, 1.0,
+        "#0d0d0d", "#242424", "#ffffff",
         13.0, 0u8, "", "", -1,
-    ))
+    )
+    root.x_pt = 44.0
+    root.y_pt = 28.0
+    root.free_pos = true
+    nodes.push(move root)
 
     let bar = make_node(
         2u64, 1u64, "Pipeline Header", .Row,
         .Fill, 0.0, .Hug, 0.0,
         10.0, 0.0, 0.0, 0.0,
-        "none", "none", "#EFEDE7",
+        "none", "none", "#ffffff",
         13.0, 1u8, "", "", -1,
     )
     bar.align_mode = 1u8
@@ -63,22 +67,22 @@ priv fn make_agent_dllm_preset() -> BigmaDoc {
         3u64, 2u64, "Monitor Heading", .Text,
         .Hug, 0.0, .Hug, 0.0,
         0.0, 0.0, 0.0, 0.0,
-        "none", "none", "#FFFFFF",
-        17.0, 3u8, "Agent dLLM  ·  Parallel Token Denoising", "", -1,
+        "none", "none", "#ffffff",
+        17.0, 3u8, "Agent dLLM  Parallel Token Denoising", "", -1,
     ))
     nodes.push(make_node(
         4u64, 2u64, "Speedup Badge", .Badge,
         .Hug, 0.0, .Fixed, 24.0,
-        0.0, 8.0, 2.0, 1.0,
-        "#201B13", "#5C4F35", "#D1BC8C",
-        11.0, 4u8, "[STEP 08/16]  x6.4 FASTER  VALID", "", -1,
+        0.0, 8.0, 6.0, 1.0,
+        "#1e180a", "#544218", "#ffd166",
+        11.0, 2u8, "STEP 08/16  x6.4  VALID", "", -1,
     ))
 
     let split = make_node(
         5u64, 1u64, "Split Comparison", .Row,
         .Fill, 0.0, .Fill, 0.0,
         12.0, 0.0, 0.0, 0.0,
-        "none", "none", "#EFEDE7",
+        "none", "none", "#ffffff",
         12.5, 0u8, "", "", -1,
     )
     nodes.push(move split)
@@ -86,52 +90,52 @@ priv fn make_agent_dllm_preset() -> BigmaDoc {
     nodes.push(make_node(
         6u64, 5u64, "dLLM Token Grid", .Card,
         .Fill, 0.0, .Fill, 0.0,
-        8.0, 12.0, 3.0, 1.0,
-        "#131211", "#DC1F3A", "#EFEDE7",
+        8.0, 12.0, 8.0, 1.0,
+        "#141414", "#ff6b63", "#ffffff",
         12.5, 0u8, "", "", -1,
     ))
     nodes.push(make_node(
         7u64, 6u64, "dLLM Caption", .Text,
         .Hug, 0.0, .Hug, 0.0,
         0.0, 0.0, 0.0, 0.0,
-        "none", "none", "#FF4258",
-        11.5, 4u8, "dLLM  ·  418 tok/s  ·  LOCKED JSON", "", -1,
+        "none", "none", "#80ffa0",
+        11.5, 2u8, "dLLM  418 tok/s  LOCKED JSON", "", -1,
     ))
     nodes.push(make_node(
         8u64, 6u64, "JSON Tool Payload", .Text,
         .Fill, 0.0, .Hug, 0.0,
         0.0, 0.0, 0.0, 0.0,
-        "none", "none", "#D1BC8C",
-        12.0, 4u8, "{ \"tool\": \"dispatch_shipment\", \"depot\": 777, \"kg\": 1200 }", "", -1,
+        "none", "none", "#ffd166",
+        12.0, 0u8, "{ \"tool\": \"dispatch_shipment\", \"depot\": 777, \"kg\": 1200 }", "", -1,
     ))
 
     nodes.push(make_node(
         9u64, 5u64, "AR Baseline Pane", .Card,
         .Fill, 0.0, .Fill, 0.0,
-        8.0, 12.0, 3.0, 1.0,
-        "#131211", "#343230", "#A8A195",
+        8.0, 12.0, 8.0, 1.0,
+        "#141414", "#242424", "#a3a3a3",
         12.5, 0u8, "", "", -1,
     ))
     nodes.push(make_node(
         10u64, 9u64, "AR Caption", .Text,
         .Hug, 0.0, .Hug, 0.0,
         0.0, 0.0, 0.0, 0.0,
-        "none", "none", "#A8A195",
-        11.5, 4u8, "Autoregressive  ·  65 tok/s  ·  STREAMING", "", -1,
+        "none", "none", "#a3a3a3",
+        11.5, 2u8, "Autoregressive  65 tok/s  STREAMING", "", -1,
     ))
     nodes.push(make_node(
         11u64, 9u64, "AR Partial Stream", .Text,
         .Fill, 0.0, .Hug, 0.0,
         0.0, 0.0, 0.0, 0.0,
-        "none", "none", "#707070",
-        12.0, 4u8, "{ \"tool\": \"dispatch_...", "", -1,
+        "none", "none", "#666666",
+        12.0, 0u8, "{ \"tool\": \"dispatch_...", "", -1,
     ))
 
     let ctl = make_node(
         12u64, 1u64, "Prompt & Inference Bar", .Row,
         .Fill, 0.0, .Hug, 0.0,
         10.0, 0.0, 0.0, 0.0,
-        "none", "none", "#EFEDE7",
+        "none", "none", "#ffffff",
         12.5, 0u8, "", "", -1,
     )
     ctl.align_mode = 1u8
@@ -140,15 +144,15 @@ priv fn make_agent_dllm_preset() -> BigmaDoc {
     nodes.push(make_node(
         13u64, 12u64, "Prompt Field", .Field,
         .Fill, 320.0, .Fixed, 34.0,
-        0.0, 10.0, 3.0, 1.0,
-        "#0C0C0C", "#343230", "#EFEDE7",
-        12.5, 4u8, "Dispatch 1200 kg to Depot #777", "", -1,
+        0.0, 10.0, 6.0, 1.0,
+        "#000000", "#242424", "#ffffff",
+        12.5, 0u8, "Dispatch 1200 kg to Depot #777", "", -1,
     ))
     nodes.push(make_node(
         14u64, 12u64, "Run Denoise Btn", .Button,
         .Fixed, 154.0, .Fixed, 34.0,
-        0.0, 10.0, 3.0, 0.0,
-        "#DC1F3A", "#FF4258", "#FFFFFF",
+        0.0, 10.0, 6.0, 0.0,
+        "#ff6b63", "#ff9992", "#000000",
         12.0, 3u8, "Stream SSE Step", "StreamDenoise", 0,
     ))
 
@@ -261,11 +265,145 @@ pub fn update_editor(
         .TogglePreview => {
             s.preview_mode = !s.preview_mode
             s.toast = if s.preview_mode {
-                "Live Preview ON: click buttons & type inside the artboard to test http.Api + bsqlite"
+                "Preview active: interact with buttons and inputs"
             } else {
-                "Design Mode: click any layer on the canvas to inspect & style"
+                "Design mode: drag elements or edges to move and resize"
             }
             s.toast_ok = true
+        }
+        .SetPreviewMode(pm) => {
+            s.preview_mode = pm
+            s.toast = if pm {
+                "Preview active: interact with buttons and inputs"
+            } else {
+                "Design mode: drag elements or edges to move and resize"
+            }
+            s.toast_ok = true
+        }
+
+        .ResizeLeftPanel(ev) => {
+            match ev.kind {
+                .Start => {
+                    s.splitter_start_w = s.left_panel_w
+                }
+                .Move => {
+                    s.left_panel_w = std.num.clamp<f32>(s.splitter_start_w + ev.dx, 200.0, 360.0)
+                }
+                .End | .Cancel => {}
+            }
+        }
+        .ResizeRightPanel(ev) => {
+            match ev.kind {
+                .Start => {
+                    s.splitter_start_w = s.right_panel_w
+                }
+                .Move => {
+                    s.right_panel_w = std.num.clamp<f32>(s.splitter_start_w - ev.dx, 240.0, 400.0)
+                }
+                .End | .Cancel => {}
+            }
+        }
+
+        .NodeDrag(nid, handle, ev) => {
+            let zoom = s.zoom_pct.to_f32() / 100.0
+            let eff_zoom = if zoom < 0.25 { 1.0 } else { zoom }
+            match ev.kind {
+                .Start => {
+                    s.selected_id = nid
+                    s.drag_active = true
+                    s.drag_node_id = nid
+                    s.drag_handle = handle
+                    if find_node_index(s.doc, nid) is .Some(ix) {
+                        let nd = s.doc.nodes[ix].clone()
+                        s.drag_start_x = nd.x_pt
+                        s.drag_start_y = nd.y_pt
+                        let rw = if ev.rect.w > 0.0 { ev.rect.w / eff_zoom } else { nd.w_pt }
+                        let rh = if ev.rect.h > 0.0 { ev.rect.h / eff_zoom } else { nd.h_pt }
+                        s.drag_start_w = if nd.w_mode is .Fixed && nd.w_pt >= 24.0 { nd.w_pt } else { rw }
+                        s.drag_start_h = if nd.h_mode is .Fixed && nd.h_pt >= 18.0 { nd.h_pt } else { rh }
+                    }
+                }
+                .Move => {
+                    if s.drag_active && s.drag_node_id == nid {
+                        if find_node_index(s.doc, nid) is .Some(ix) {
+                            let dx = ev.dx / eff_zoom
+                            let dy = ev.dy / eff_zoom
+                            if handle == 0u8 {
+                                let abs_dx = if dx < 0.0 { -dx } else { dx }
+                                let abs_dy = if dy < 0.0 { -dy } else { dy }
+                                if abs_dx > 2.0 || abs_dy > 2.0 {
+                                    if nid != 1u64 {
+                                        s.doc.nodes[ix].free_pos = true
+                                    }
+                                    s.doc.nodes[ix].x_pt = std.num.clamp<f32>(s.drag_start_x + dx, 0.0, 2400.0)
+                                    s.doc.nodes[ix].y_pt = std.num.clamp<f32>(s.drag_start_y + dy, 0.0, 2400.0)
+                                    s.dirty = true
+                                }
+                            } else {
+                                // 1=N, 2=S, 3=E, 4=W, 5=NW, 6=NE, 7=SW, 8=SE
+                                let mv_e = handle == 3u8 || handle == 6u8 || handle == 8u8
+                                let mv_w = handle == 4u8 || handle == 5u8 || handle == 7u8
+                                let mv_s = handle == 2u8 || handle == 7u8 || handle == 8u8
+                                let mv_n = handle == 1u8 || handle == 5u8 || handle == 6u8
+                                if mv_e {
+                                    s.doc.nodes[ix].w_mode = .Fixed
+                                    s.doc.nodes[ix].w_pt = std.num.clamp<f32>(s.drag_start_w + dx, 24.0, 1600.0)
+                                    s.dirty = true
+                                }
+                                if mv_w {
+                                    let next_w = std.num.clamp<f32>(s.drag_start_w - dx, 24.0, 1600.0)
+                                    let applied = s.drag_start_w - next_w
+                                    s.doc.nodes[ix].w_mode = .Fixed
+                                    s.doc.nodes[ix].w_pt = next_w
+                                    if s.doc.nodes[ix].free_pos || nid == 1u64 {
+                                        s.doc.nodes[ix].x_pt = std.num.clamp<f32>(s.drag_start_x + applied, 0.0, 2400.0)
+                                    }
+                                    s.dirty = true
+                                }
+                                if mv_s {
+                                    s.doc.nodes[ix].h_mode = .Fixed
+                                    s.doc.nodes[ix].h_pt = std.num.clamp<f32>(s.drag_start_h + dy, 18.0, 1200.0)
+                                    s.dirty = true
+                                }
+                                if mv_n {
+                                    let next_h = std.num.clamp<f32>(s.drag_start_h - dy, 18.0, 1200.0)
+                                    let applied = s.drag_start_h - next_h
+                                    s.doc.nodes[ix].h_mode = .Fixed
+                                    s.doc.nodes[ix].h_pt = next_h
+                                    if s.doc.nodes[ix].free_pos || nid == 1u64 {
+                                        s.doc.nodes[ix].y_pt = std.num.clamp<f32>(s.drag_start_y + applied, 0.0, 2400.0)
+                                    }
+                                    s.dirty = true
+                                }
+                            }
+                        }
+                    }
+                }
+                .End | .Cancel => {
+                    s.drag_active = false
+                    s.drag_node_id = 0u64
+                }
+            }
+        }
+        .ToggleNodeFreePos => {
+            if find_node_index(s.doc, s.selected_id) is .Some(ix) {
+                if s.doc.nodes[ix].id != 1u64 {
+                    s.doc.nodes[ix].free_pos = !s.doc.nodes[ix].free_pos
+                    s.dirty = true
+                }
+            }
+        }
+        .AdjustNodeX(delta) => {
+            if find_node_index(s.doc, s.selected_id) is .Some(ix) {
+                s.doc.nodes[ix].x_pt = std.num.clamp<f32>(s.doc.nodes[ix].x_pt + delta, 0.0, 2400.0)
+                s.dirty = true
+            }
+        }
+        .AdjustNodeY(delta) => {
+            if find_node_index(s.doc, s.selected_id) is .Some(ix) {
+                s.doc.nodes[ix].y_pt = std.num.clamp<f32>(s.doc.nodes[ix].y_pt + delta, 0.0, 2400.0)
+                s.dirty = true
+            }
         }
 
         .ZoomDelta(delta) => {
@@ -686,34 +824,77 @@ pub fn update_editor(
 }
 
 // ---- Host File I/O Execution (runs on main UI thread outside pure reducer) ----
-pub fn load_blood_from_disk(mut s: AppState, path: str) needs { std.sys.Fs } {
+priv fn is_supported_design_ext(path: str) -> bool {
+    path.ends_with(".blood") || path.ends_with(".fig") || path.ends_with(".pen") || path.ends_with(".sketch")
+}
+
+pub fn load_document_from_disk(mut s: AppState, path: str) needs { std.sys.Fs } {
     let clean = path.trim()
     if clean.is_empty() {
         return
     }
-    if !clean.ends_with(".blood") {
-        s.toast = "Only .blood files can be opened (got: $clean)"
+    if !is_supported_design_ext(clean) {
+        s.toast = "Supported formats: .blood, .fig, .pen, .sketch"
         s.toast_ok = false
         return
     }
-    let src = std.sys.Fs.read_text(clean.clone()) catch {
-        _ => {
-            s.toast = "Failed to read file: $clean"
+
+    let doc_res: Result<BigmaDoc, str> = if clean.ends_with(".blood") {
+        let src = std.sys.Fs.read_text(clean.clone()) catch {
+            _ => {
+                s.toast = "Failed to read file: $clean"
+                s.toast_ok = false
+                return
+            }
+        }
+        .Ok(import_blood(clean, src))
+    } else if clean.ends_with(".pen") {
+        let src = std.sys.Fs.read_text(clean.clone()) catch {
+            _ => {
+                s.toast = "Failed to read .pen file: $clean"
+                s.toast_ok = false
+                return
+            }
+        }
+        import_pen(clean, src)
+    } else if clean.ends_with(".sketch") {
+        let raw = std.sys.Fs.read(clean.clone()) catch {
+            _ => {
+                s.toast = "Failed to read .sketch file: $clean"
+                s.toast_ok = false
+                return
+            }
+        }
+        import_sketch(clean, raw.view_of())
+    } else {
+        let raw = std.sys.Fs.read(clean.clone()) catch {
+            _ => {
+                s.toast = "Failed to read .fig file: $clean"
+                s.toast_ok = false
+                return
+            }
+        }
+        import_fig(clean, raw.view_of())
+    }
+
+    match move doc_res {
+        .Ok(doc) => {
+            let first_sel = if doc.nodes.len() > 1u64 { doc.nodes[1].id } else { 1u64 }
+            let fname = doc.file_name.clone()
+            let n_cnt = doc.nodes.len()
+            s.doc = move doc
+            s.selected_id = first_sel
+            s.preview_mode = false
+            s.export_modal_open = false
+            s.dirty = false
+            s.toast = "Opened $fname ($n_cnt layers)"
+            s.toast_ok = true
+        }
+        .Err(err) => {
+            s.toast = err
             s.toast_ok = false
-            return
         }
     }
-    let doc = import_blood(clean, src)
-    let first_sel = if doc.nodes.len() > 1u64 { doc.nodes[1].id } else { 1u64 }
-    let fname = doc.file_name.clone()
-    let n_cnt = doc.nodes.len()
-    s.doc = move doc
-    s.selected_id = first_sel
-    s.preview_mode = false
-    s.export_modal_open = false
-    s.dirty = false
-    s.toast = "Opened $fname ($n_cnt layers) — ready to edit & Export"
-    s.toast_ok = true
 }
 
 priv fn handle_pending_io(
@@ -729,12 +910,12 @@ priv fn handle_pending_io(
         .None => false
         .OpenExplorer => {
             let picked = ui.desktop.open_files(ui.desktop.OpenFileOptions {
-                title: .Some("Open .blood File in Bigma")
+                title: .Some("Open Design File (.blood, .fig, .pen, .sketch)")
                 prompt: .Some("Open in Bigma")
                 can_choose_files: true
                 can_choose_directories: false
                 allows_multiple: false
-                allowed_extensions: ["blood"]
+                allowed_extensions: ["blood", "fig", "pen", "sketch"]
             }) catch {
                 _ => {
                     s.toast = "Native file dialog unavailable in headless mode"
@@ -744,7 +925,7 @@ priv fn handle_pending_io(
             }
             if picked is .Some(paths) {
                 if !paths.is_empty() {
-                    load_blood_from_disk(mut s, paths[0].clone())
+                    load_document_from_disk(mut s, paths[0].clone())
                 }
             }
             true
@@ -798,27 +979,99 @@ priv fn handle_pending_io(
     }
 }
 
+pub fn register_geologica_fonts(mut sh: ui.Window) needs { ui.WindowHost, std.sys.Fs } {
+    let candidates = [
+        "assets/fonts/Geologica.ttf",
+        "Bigma/assets/fonts/Geologica.ttf",
+        "apps/bigma/assets/fonts/Geologica.ttf",
+    ]
+    let chosen = "Geologica"
+    for i in 0..candidates.len() {
+        let p = candidates[i]
+        let ok = try { std.sys.Fs.exists(p)? } catch { _ => false }
+        if ok {
+            chosen = p.clone()
+            break
+        }
+    }
+    if !sh.font(FACE_GEO_REG, chosen.clone(), 0u8) {
+        let _ = sh.font(FACE_GEO_REG, "Geologica", 0u8)
+    }
+    if !sh.font(FACE_GEO_MED, chosen.clone(), 1u8) {
+        let _ = sh.font(FACE_GEO_MED, "Geologica", 1u8)
+    }
+    if !sh.font(FACE_GEO_SEMI, chosen.clone(), 2u8) {
+        let _ = sh.font(FACE_GEO_SEMI, "Geologica", 2u8)
+    }
+    if !sh.font(FACE_GEO_BOLD, chosen, 3u8) {
+        let _ = sh.font(FACE_GEO_BOLD, "Geologica", 3u8)
+    }
+}
+
 priv fn run_bigma() -> u8 needs { ui.WindowHost, ui.desktop.Host, DropBridge, std.sys.Env, std.sys.Fs, std.sys.Process } {
     let args = std.os.args()
     let state = initial_state()
 
-    // Optional CLI flags for opening a `.blood` file, opening the Export modal (`--open-export`),
+    // Optional CLI flags for opening design files (`.blood`, `.fig`, `.pen`, `.sketch`),
+    // opening the Export modal (`--open-export`), headless PNG capture (`--headless-render`),
     // or batch-verifying all export targets (`--export-all <dir>`).
     let skip_next = false
     let export_all_dir: str = ""
+    let headless_png: str = ""
     for i in 0..args.len() {
         if skip_next {
             skip_next = false
-        } else if args[i] == "--headless-render" || args[i] == "--frames" {
+        } else if args[i] == "--headless-render" && i + 1u64 < args.len() {
+            headless_png = args[i + 1u64].clone()
+            skip_next = true
+        } else if args[i] == "--frames" {
             skip_next = true
         } else if args[i] == "--export-all" && i + 1u64 < args.len() {
             export_all_dir = args[i + 1u64].clone()
             skip_next = true
         } else if args[i] == "--open-export" {
             state.export_modal_open = true
-        } else if args[i].ends_with(".blood") {
-            load_blood_from_disk(mut state, args[i].clone())
+        } else if is_supported_design_ext(args[i]) {
+            load_document_from_disk(mut state, args[i].clone())
         }
+    }
+
+    if !headless_png.is_empty() {
+        let sh = ui.Window.open(1440.0, 880.0, "Bigma — Visual Full-Stack Blood Builder", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless {})
+        if !sh.is_open() {
+            return 2u8
+        }
+        defer sh.close()
+        register_geologica_fonts(mut sh)
+        let scene = ui.Scene.open<Msg>(640u64, 1440.0, 880.0)
+        let k1 = scene.step_host_with(state, mut sh, draw_editor)
+        let _ = sh.present_offscreen(mut scene, k1, false)
+        scene.invalidate()
+        let k2 = scene.step_host_with(state, mut sh, draw_editor)
+        let _ = sh.present_offscreen(mut scene, k2, false)
+        let sz = sh.pixel_size()
+        if sz.is_empty() { return 3u8 }
+        let total = sz.byte_len()
+        let bgra: buf<u8> = std.buf.filled<u8>(total, 0u8)
+        let got = {
+            let dst: [u8] = std.buf.slice_u8_mut(mut bgra, 0u64, total)
+            sh.read_pixels(mut dst)
+        }
+        if got != total { return 4u8 }
+        let px_count = total / 4u64
+        let rgba = Vec.with_capacity<u8>(total)
+        for pi in 0..px_count {
+            let off = pi * 4u64
+            rgba.push(bgra.get(off + 2u64))
+            rgba.push(bgra.get(off + 1u64))
+            rgba.push(bgra.get(off))
+            let a = bgra.get(off + 3u64)
+            rgba.push(if a == 0u8 { 255u8 } else { a })
+        }
+        let img = image.Image { w: sz.w, h: sz.h, pixels: move rgba }
+        let png = image.png_encode(img) catch { _ => return 5u8 }
+        let _ = try { std.sys.Fs.write(headless_png, png)?; true } catch { _ => false }
+        return 0u8
     }
 
     if !export_all_dir.is_empty() {
@@ -840,6 +1093,7 @@ priv fn run_bigma() -> u8 needs { ui.WindowHost, ui.desktop.Host, DropBridge, st
     }
     defer sh.close()
     let _ = sh.set_min_size(1040.0, 660.0)
+    register_geologica_fonts(mut sh)
     let _ = DropBridge.install(sh.host_handle())
 
     let scene = ui.Scene.open<Msg>(640u64, 1440.0, 880.0)
@@ -862,7 +1116,7 @@ priv fn run_bigma() -> u8 needs { ui.WindowHost, ui.desktop.Host, DropBridge, st
         }
         if open {
             if DropBridge.poll_path() is .Some(dropped_path) {
-                load_blood_from_disk(mut state, dropped_path)
+                load_document_from_disk(mut state, dropped_path)
                 scene.invalidate()
             }
             if handle_pending_io(mut state) {
@@ -880,7 +1134,6 @@ priv fn run_bigma() -> u8 needs { ui.WindowHost, ui.desktop.Host, DropBridge, st
 pub fn main() -> u8 {
     provide {
         std.sys.SystemEnv,
-        std.sys.FsSys,
         std.sys.SystemFs,
         std.sys.SystemProcess,
         ui.WindowHost,
