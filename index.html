@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Bigma — Visual Full-Stack Blood Builder</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0a0a0a;
+      --panel: #121110;
+      --line: #282624;
+      --ink: #efede7;
+      --muted: #9e9a92;
+      --blood: #dc1f3a;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      overflow: hidden;
+    }
+    header {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 36px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 12px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--line);
+      font-size: 12px;
+      z-index: 20;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+    }
+    .links {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .links a {
+      color: var(--muted);
+      text-decoration: none;
+    }
+    .links a:hover {
+      color: var(--ink);
+    }
+    #status {
+      color: var(--muted);
+      margin-right: 8px;
+    }
+    #surface {
+      position: fixed;
+      top: 36px;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      width: 100%;
+      height: calc(100vh - 36px);
+      overflow: hidden;
+      background: var(--bg);
+      user-select: none;
+      touch-action: none;
+    }
+    #surface canvas, #access {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    #labels {
+      pointer-events: none;
+    }
+    #error {
+      position: fixed;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      max-width: 560px;
+      padding: 16px 20px;
+      background: #1b1113;
+      border: 1px solid var(--blood);
+      border-radius: 8px;
+      color: var(--ink);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      white-space: pre-wrap;
+      z-index: 50;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <img src="./assets/blood-badge.svg" alt="Blood" height="18" />
+      <span>Bigma (WebAssembly)</span>
+    </div>
+    <div class="links">
+      <span id="status">Loading…</span>
+      <a href="https://github.com/z3n3x/Bigma/releases/latest" target="_blank" rel="noopener">Download .exe</a>
+      <a href="https://github.com/z3n3x/Bigma" target="_blank" rel="noopener">GitHub</a>
+    </div>
+  </header>
+
+  <div id="surface" data-height="auto" data-capture-scroll="true">
+    <canvas id="back"></canvas>
+    <canvas id="labels" aria-hidden="true"></canvas>
+    <div id="access"></div>
+  </div>
+  <div id="error" hidden></div>
+
+  <script type="module" src="./web/js/host.js"></script>
+</body>
+</html>
