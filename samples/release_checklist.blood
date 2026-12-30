@@ -1,0 +1,42 @@
+/// Sample hand-written Blood UI file (no @bigma tags) — drag & drop onto Bigma to watch
+/// Bigma's universal `.blood` importer reconstruct the visual Figma Auto-Layout layer tree!
+namespace release_checklist
+
+pub struct ReleaseItem {
+    pub id: i64
+    pub title: str
+    pub checked: bool
+}
+
+@derive(http.Api)
+pub service Releases {
+    @http.get(path: "/releases/latest")
+    fn get_latest() -> ReleaseItem
+
+    @http.post(path: "/releases/publish")
+    fn publish_cut() -> ReleaseItem
+}
+
+pub enum Msg {
+    ToggleCheck
+    PublishRelease
+    Quit
+}
+
+pub fn draw(mut v: ui.View<Msg>) {
+    v.col("release_card", ui.Box { gap: 12.0 }) { mut v =>
+        v.row("top_row", ui.Box { gap: 8.0 }) { mut v =>
+            v.text("title", "Blood v0.1 Release Gate", ui.StyleId.none())
+            v.button("sync_btn", "Check CI Gate", .ToggleCheck)
+        }
+        v.col("checks_box", ui.Box { gap: 8.0 }) { mut v =>
+            v.text("step_1", "1. Incremental store check (0.20s) — PASSED", ui.StyleId.none())
+            v.text("step_2", "2. Windows D3D12 + DirectWrite GPU smoke — PASSED", ui.StyleId.none())
+            v.text("step_3", "3. WebAssembly bundle size (-26% vs Rust) — PASSED", ui.StyleId.none())
+        }
+        v.row("footer_bar", ui.Box { gap: 10.0 }) { mut v =>
+            v.field("tag_input", "v0.1.0-crimson", "", ui.FieldSpec {}) { move _s => .ToggleCheck }
+            v.button("publish_btn", "Publish Release", .PublishRelease)
+        }
+    }
+}

@@ -1,0 +1,589 @@
+/// Document model for Bigma: Figma-style Auto Layout UI tree + `@derive(http.Api)` routes
+/// + `@derive(sql.Row)` `bsqlite` schema, styled in the official `blood-lang.org` ink & crimson palette.
+namespace bigma
+
+@derive(Copy, Eq, Show)
+pub enum ToolKind {
+    Move
+    Frame
+    Rect
+    Text
+    Button
+    Field
+    Endpoint
+}
+
+@derive(Copy, Eq, Show)
+pub enum LeftTab {
+    Layers
+    Assets
+}
+
+@derive(Copy, Eq, Show)
+pub enum RightTab {
+    Design
+    Backend
+    Code
+}
+
+@derive(Copy, Eq, Show)
+pub enum ExportFormat {
+    BloodSource
+    NativeExe
+    WebWasm
+    Png
+    Webp
+    Jpg
+    Bmp
+    Svg
+}
+
+@derive(Copy, Eq, Show)
+pub enum NodeKind {
+    Frame
+    Col
+    Row
+    Card
+    Text
+    Button
+    Field
+    Badge
+    Divider
+}
+
+@derive(Copy, Eq, Show)
+pub enum SizeMode {
+    Fill
+    Hug
+    Fixed
+}
+
+pub struct DbField {
+    pub name: str
+    pub ty: str
+    pub sql_type: str
+}
+
+pub struct ApiRoute {
+    pub method: str
+    pub path: str
+    pub fn_name: str
+    pub ret_ty: str
+    pub summary: str
+}
+
+pub struct Node {
+    pub id: u64
+    pub parent_id: u64
+    pub name: str
+    pub kind: NodeKind
+    pub w_mode: SizeMode
+    pub w_pt: f32
+    pub h_mode: SizeMode
+    pub h_pt: f32
+    pub gap: f32
+    pub pad: f32
+    pub radius: f32
+    pub border_w: f32
+    pub bg_hex: str
+    pub border_hex: str
+    pub text_hex: str
+    pub font_pt: f32
+    pub font_weight: u8
+    pub align_mode: u8
+    pub justify_mode: u8
+    pub text: str
+    pub action_msg: str
+    pub route_idx: i64
+    pub visible: bool
+    pub expanded: bool
+}
+
+pub struct BigmaDoc {
+    pub file_name: str
+    pub file_path: str
+    pub app_ns: str
+    pub window_title: str
+    pub model_name: str
+    pub table_name: str
+    pub service_name: str
+    pub next_id: u64
+    pub nodes: Vec<Node>
+    pub db_fields: Vec<DbField>
+    pub routes: Vec<ApiRoute>
+    pub raw_imported_source: str
+}
+
+pub fn export_format_ext(f: ExportFormat) -> str {
+    match f {
+        .BloodSource => "blood"
+        .NativeExe => "exe"
+        .WebWasm => "html"
+        .Png => "png"
+        .Webp => "webp"
+        .Jpg => "jpg"
+        .Bmp => "bmp"
+        .Svg => "svg"
+    }
+}
+
+pub fn export_format_label(f: ExportFormat) -> str {
+    match f {
+        .BloodSource => ".blood (Full-Stack)"
+        .NativeExe => ".exe (Native GPU)"
+        .WebWasm => "Web (Wasm + HTML)"
+        .Png => "PNG (Lossless)"
+        .Webp => "WebP (Raster)"
+        .Jpg => "JPG (Raster)"
+        .Bmp => "BMP (Raw 32-bit)"
+        .Svg => "SVG (Vector)"
+    }
+}
+
+pub fn export_format_desc(f: ExportFormat) -> str {
+    match f {
+        .BloodSource => "Single-file Blood source: pkg/ui + @derive(http.Api) + bsqlite + Bigma metadata"
+        .NativeExe => "Builds a standalone native Windows x86_64 Direct3D 12 binary via blood build"
+        .WebWasm => "Exports WebAssembly target (.web.blood + .wasm) and interactive HTML5 bundle"
+        .Png => "Renders the artboard offscreen on GPU and encodes lossless RGBA8 PNG"
+        .Webp => "Renders the artboard offscreen on GPU and encodes lossless VP8L WebP"
+        .Jpg => "Renders the artboard offscreen on GPU and encodes Q95 JPEG raster"
+        .Bmp => "Renders the artboard offscreen on GPU and writes uncompressed 32-bit BMP"
+        .Svg => "Exports clean scalable SVG vector geometry, strokes, and typography"
+    }
+}
+
+pub fn node_is_container(k: NodeKind) -> bool {
+    match k {
+        .Frame | .Col | .Row | .Card => true
+        _ => false
+    }
+}
+
+pub fn node_kind_glyph(k: NodeKind) -> str {
+    match k {
+        .Frame => "#"
+        .Col => "||"
+        .Row => "="
+        .Card => "[]"
+        .Text => "T"
+        .Button => "[o]"
+        .Field => "[_]"
+        .Badge => "<>"
+        .Divider => "--"
+    }
+}
+
+pub fn node_kind_tag(k: NodeKind) -> str {
+    match k {
+        .Frame => "frame"
+        .Col => "col"
+        .Row => "row"
+        .Card => "card"
+        .Text => "text"
+        .Button => "button"
+        .Field => "field"
+        .Badge => "badge"
+        .Divider => "divider"
+    }
+}
+
+pub fn node_kind_from_tag(s: str) -> NodeKind {
+    match s {
+        "frame" => .Frame
+        "col" => .Col
+        "row" => .Row
+        "card" => .Card
+        "text" => .Text
+        "button" => .Button
+        "field" => .Field
+        "badge" => .Badge
+        "divider" => .Divider
+        _ => .Card
+    }
+}
+
+pub fn size_mode_tag(m: SizeMode) -> str {
+    match m {
+        .Fill => "fill"
+        .Hug => "hug"
+        .Fixed => "fixed"
+    }
+}
+
+pub fn size_mode_from_tag(s: str) -> SizeMode {
+    match s {
+        "fill" => .Fill
+        "hug" => .Hug
+        "fixed" => .Fixed
+        _ => .Hug
+    }
+}
+
+priv fn hex_nibble(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' {
+        .Some(b - '0')
+    } else if b >= 'a' && b <= 'f' {
+        .Some(b - 'a' + 10u8)
+    } else if b >= 'A' && b <= 'F' {
+        .Some(b - 'A' + 10u8)
+    } else {
+        .None
+    }
+}
+
+priv fn hex_byte(hi: u8, lo: u8) -> Option<u8> {
+    let .Some(h) = hex_nibble(hi) else { return .None }
+    let .Some(l) = hex_nibble(lo) else { return .None }
+    .Some((h << 4u8) | l)
+}
+
+pub fn parse_hex_color(s: str) -> Option<ui.Color> {
+    let t = s.trim()
+    if t.is_empty() || t == "none" || t == "transparent" {
+        return .None
+    }
+    let start: u64 = if t.byte(0u64) == '#' { 1u64 } else { 0u64 }
+    let rem = t.len() - start
+    if rem == 6u64 {
+        let .Some(r) = hex_byte(t.byte(start), t.byte(start + 1u64)) else { return .None }
+        let .Some(g) = hex_byte(t.byte(start + 2u64), t.byte(start + 3u64)) else { return .None }
+        let .Some(b) = hex_byte(t.byte(start + 4u64), t.byte(start + 5u64)) else { return .None }
+        return .Some(ui.Color.srgb(r, g, b, 1.0))
+    }
+    if rem == 8u64 {
+        let .Some(r) = hex_byte(t.byte(start), t.byte(start + 1u64)) else { return .None }
+        let .Some(g) = hex_byte(t.byte(start + 2u64), t.byte(start + 3u64)) else { return .None }
+        let .Some(b) = hex_byte(t.byte(start + 4u64), t.byte(start + 5u64)) else { return .None }
+        let .Some(a) = hex_byte(t.byte(start + 6u64), t.byte(start + 7u64)) else { return .None }
+        return .Some(ui.Color.srgb(r, g, b, a.to_f32() / 255.0))
+    }
+    .None
+}
+
+pub fn find_node_index(doc: BigmaDoc, id: u64) -> Option<u64> {
+    for i in 0..doc.nodes.len() {
+        if doc.nodes[i].id == id {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+pub fn node_depth(doc: BigmaDoc, id: u64) -> u64 {
+    let depth: u64 = 0u64
+    let cur: u64 = id
+    for _step in 0..32u64 {
+        let .Some(ix) = find_node_index(doc, cur) else { return depth }
+        let pid = doc.nodes[ix].parent_id
+        if pid == 0u64 {
+            return depth
+        }
+        depth += 1u64
+        cur = pid
+    }
+    depth
+}
+
+pub fn collect_tree_order(doc: BigmaDoc, parent_id: u64, mut out: Vec<u64>) {
+    for i in 0..doc.nodes.len() {
+        if doc.nodes[i].parent_id == parent_id {
+            let nid = doc.nodes[i].id
+            out.push(nid)
+            if doc.nodes[i].expanded && node_is_container(doc.nodes[i].kind) {
+                collect_tree_order(doc, nid, mut out)
+            }
+        }
+    }
+}
+
+pub fn make_node(
+    id: u64,
+    parent_id: u64,
+    name: str,
+    kind: NodeKind,
+    w_mode: SizeMode,
+    w_pt: f32,
+    h_mode: SizeMode,
+    h_pt: f32,
+    gap: f32,
+    pad: f32,
+    radius: f32,
+    border_w: f32,
+    bg_hex: str,
+    border_hex: str,
+    text_hex: str,
+    font_pt: f32,
+    font_weight: u8,
+    text: str,
+    action_msg: str,
+    route_idx: i64,
+) -> Node {
+    Node {
+        id
+        parent_id
+        name: name.clone()
+        kind
+        w_mode
+        w_pt
+        h_mode
+        h_pt
+        gap
+        pad
+        radius
+        border_w
+        bg_hex: bg_hex.clone()
+        border_hex: border_hex.clone()
+        text_hex: text_hex.clone()
+        font_pt
+        font_weight
+        align_mode: 0u8
+        justify_mode: 0u8
+        text: text.clone()
+        action_msg: action_msg.clone()
+        route_idx
+        visible: true
+        expanded: true
+    }
+}
+
+/// Default showcase document on launch: Blood Dispatch Desk styled in the official
+/// `blood-lang.org` warm ink-black (`#0C0C0C` / `#131211`), stone (`#343230` / `#A8A195`),
+/// sand-gold (`#D1BC8C`), and signature Blood Crimson (`#DC1F3A`).
+pub fn default_showcase_doc() -> BigmaDoc {
+    let nodes: Vec<Node> = []
+
+    // 1: Root Window Frame
+    nodes.push(make_node(
+        1u64, 0u64, "Desktop — OrderDesk", .Frame,
+        .Fixed, 680.0, .Fixed, 440.0,
+        14.0, 20.0, 6.0, 1.0,
+        "#0C0C0C", "#343230", "#EFEDE7",
+        13.0, 0u8, "", "", -1,
+    ))
+
+    // 2: Top Header Bar
+    let hdr = make_node(
+        2u64, 1u64, "Header Bar", .Row,
+        .Fill, 0.0, .Hug, 0.0,
+        10.0, 0.0, 0.0, 0.0,
+        "none", "none", "#EFEDE7",
+        13.0, 1u8, "", "", -1,
+    )
+    hdr.align_mode = 1u8
+    hdr.justify_mode = 3u8
+    nodes.push(move hdr)
+
+    nodes.push(make_node(
+        3u64, 2u64, "App Title", .Text,
+        .Hug, 0.0, .Hug, 0.0,
+        0.0, 0.0, 0.0, 0.0,
+        "none", "none", "#FFFFFF",
+        18.0, 3u8, "Blood Dispatch Desk", "", -1,
+    ))
+
+    nodes.push(make_node(
+        4u64, 2u64, "Live Status Badge", .Badge,
+        .Hug, 0.0, .Fixed, 24.0,
+        0.0, 8.0, 3.0, 1.0,
+        "#1E1A13", "#5C4F35", "#D1BC8C",
+        11.0, 4u8, "bsqlite + http.Api LIVE", "", -1,
+    ))
+
+    // 5: Quick Create Composer Card
+    let composer = make_node(
+        5u64, 1u64, "Create Order Card", .Card,
+        .Fill, 0.0, .Hug, 0.0,
+        10.0, 14.0, 4.0, 1.0,
+        "#131211", "#343230", "#EFEDE7",
+        13.0, 0u8, "", "", -1,
+    )
+    nodes.push(move composer)
+
+    nodes.push(make_node(
+        6u64, 5u64, "Section Caption", .Text,
+        .Hug, 0.0, .Hug, 0.0,
+        0.0, 0.0, 0.0, 0.0,
+        "none", "none", "#A8A195",
+        11.0, 4u8, "NEW SHIPMENT  ·  WIRED TO POST /orders", "", -1,
+    ))
+
+    let form_row = make_node(
+        7u64, 5u64, "Composer Input Row", .Row,
+        .Fill, 0.0, .Hug, 0.0,
+        10.0, 0.0, 0.0, 0.0,
+        "none", "none", "#EFEDE7",
+        13.0, 0u8, "", "", -1,
+    )
+    form_row.align_mode = 1u8
+    nodes.push(move form_row)
+
+    nodes.push(make_node(
+        8u64, 7u64, "Customer Input", .Field,
+        .Fill, 260.0, .Fixed, 34.0,
+        0.0, 10.0, 3.0, 1.0,
+        "#0A0A0A", "#343230", "#E3E1DD",
+        12.5, 4u8, "Blackberry 1200 kg -> Warehouse #777", "", -1,
+    ))
+
+    nodes.push(make_node(
+        9u64, 7u64, "Submit Order Btn", .Button,
+        .Fixed, 148.0, .Fixed, 34.0,
+        0.0, 12.0, 3.0, 0.0,
+        "#DC1F3A", "#FF4258", "#FFFFFF",
+        12.5, 2u8, "Create Order", "CreateOrder", 1,
+    ))
+
+    // 10: Metrics & Feed Split Row
+    let metrics_row = make_node(
+        10u64, 1u64, "Telemetry Row", .Row,
+        .Fill, 0.0, .Hug, 0.0,
+        12.0, 0.0, 0.0, 0.0,
+        "none", "none", "#EFEDE7",
+        13.0, 0u8, "", "", -1,
+    )
+    nodes.push(move metrics_row)
+
+    nodes.push(make_node(
+        11u64, 10u64, "KPI Active Card", .Card,
+        .Fill, 0.0, .Hug, 0.0,
+        4.0, 12.0, 4.0, 1.0,
+        "#131211", "#343230", "#EFEDE7",
+        13.0, 0u8, "", "", -1,
+    ))
+    nodes.push(make_node(
+        12u64, 11u64, "KPI Label 1", .Text,
+        .Hug, 0.0, .Hug, 0.0,
+        0.0, 0.0, 0.0, 0.0,
+        "none", "none", "#A8A195",
+        10.5, 4u8, "QUEUED ORDERS (BSQLITE)", "", -1,
+    ))
+    nodes.push(make_node(
+        13u64, 11u64, "KPI Value 1", .Text,
+        .Hug, 0.0, .Hug, 0.0,
+        0.0, 0.0, 0.0, 0.0,
+        "none", "none", "#FFFFFF",
+        22.0, 3u8, "24 orders", "", -1,
+    ))
+
+    nodes.push(make_node(
+        14u64, 10u64, "KPI Latency Card", .Card,
+        .Fill, 0.0, .Hug, 0.0,
+        4.0, 12.0, 4.0, 1.0,
+        "#131211", "#343230", "#EFEDE7",
+        13.0, 0u8, "", "", -1,
+    ))
+    nodes.push(make_node(
+        15u64, 14u64, "KPI Label 2", .Text,
+        .Hug, 0.0, .Hug, 0.0,
+        0.0, 0.0, 0.0, 0.0,
+        "none", "none", "#A8A195",
+        10.5, 4u8, "LOOPBACK CHECK TIME", "", -1,
+    ))
+    nodes.push(make_node(
+        16u64, 14u64, "KPI Value 2", .Text,
+        .Hug, 0.0, .Hug, 0.0,
+        0.0, 0.0, 0.0, 0.0,
+        "none", "none", "#D1BC8C",
+        22.0, 3u8, "0.20 s", "", -1,
+    ))
+
+    // 17: Recent SQL Rows Card
+    let list_card = make_node(
+        17u64, 1u64, "Orders SQL Table Card", .Card,
+        .Fill, 0.0, .Fill, 0.0,
+        8.0, 14.0, 4.0, 1.0,
+        "#131211", "#343230", "#EFEDE7",
+        13.0, 0u8, "", "", -1,
+    )
+    nodes.push(move list_card)
+
+    let list_hdr = make_node(
+        18u64, 17u64, "Table Toolbar", .Row,
+        .Fill, 0.0, .Hug, 0.0,
+        8.0, 0.0, 0.0, 0.0,
+        "none", "none", "#EFEDE7",
+        12.0, 1u8, "", "", -1,
+    )
+    list_hdr.align_mode = 1u8
+    list_hdr.justify_mode = 3u8
+    nodes.push(move list_hdr)
+
+    nodes.push(make_node(
+        19u64, 18u64, "Table Heading", .Text,
+        .Hug, 0.0, .Hug, 0.0,
+        0.0, 0.0, 0.0, 0.0,
+        "none", "none", "#E3E1DD",
+        12.5, 2u8, "Recent Rows from orders (bsqlite)", "", -1,
+    ))
+
+    nodes.push(make_node(
+        20u64, 18u64, "Sync GET Btn", .Button,
+        .Fixed, 138.0, .Fixed, 26.0,
+        0.0, 8.0, 3.0, 1.0,
+        "#191816", "#343230", "#EFEDE7",
+        11.0, 4u8, "Sync GET /orders", "SyncOrders", 0,
+    ))
+
+    nodes.push(make_node(
+        21u64, 17u64, "Row #1042", .Text,
+        .Fill, 0.0, .Hug, 0.0,
+        0.0, 0.0, 0.0, 0.0,
+        "none", "none", "#A8A195",
+        12.0, 4u8, "#1042  |  Acme ColdChain   |  1,200 kg  |  LOCKED", "", -1,
+    ))
+
+    nodes.push(make_node(
+        22u64, 17u64, "Row #1043", .Text,
+        .Fill, 0.0, .Hug, 0.0,
+        0.0, 0.0, 0.0, 0.0,
+        "none", "none", "#A8A195",
+        12.0, 4u8, "#1043  |  Beacon Logistics |    400 kg  |  SYNCED", "", -1,
+    ))
+
+    let db_fields: Vec<DbField> = [
+        DbField { name: "id", ty: "i64", sql_type: "INTEGER PRIMARY KEY" },
+        DbField { name: "customer", ty: "str", sql_type: "TEXT NOT NULL" },
+        DbField { name: "weight_kg", ty: "i64", sql_type: "INTEGER NOT NULL" },
+        DbField { name: "synced", ty: "bool", sql_type: "INTEGER DEFAULT 1" },
+    ]
+
+    let routes: Vec<ApiRoute> = [
+        ApiRoute {
+            method: "GET"
+            path: "/orders"
+            fn_name: "list_orders"
+            ret_ty: "Vec<Order>"
+            summary: "SELECT id, customer, weight_kg, synced FROM orders"
+        },
+        ApiRoute {
+            method: "POST"
+            path: "/orders"
+            fn_name: "create_order"
+            ret_ty: "Order"
+            summary: "INSERT INTO orders(customer, weight_kg) VALUES(?, ?)"
+        },
+        ApiRoute {
+            method: "DELETE"
+            path: "/orders/clear"
+            fn_name: "clear_orders"
+            ret_ty: "u64"
+            summary: "DELETE FROM orders WHERE synced = 1"
+        },
+    ]
+
+    BigmaDoc {
+        file_name: "order_desk.blood"
+        file_path: ""
+        app_ns: "order_desk"
+        window_title: "Blood Dispatch Desk"
+        model_name: "Order"
+        table_name: "orders"
+        service_name: "Orders"
+        next_id: 23u64
+        nodes: move nodes
+        db_fields: move db_fields
+        routes: move routes
+        raw_imported_source: ""
+    }
+}

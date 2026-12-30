@@ -1,0 +1,33 @@
+/// `bigma`: Figma-style visual full-stack `.blood` builder in the official `blood-lang.org` palette
+/// with multi-target export (`.blood`, `.exe`, Web `Wasm + HTML`, Raster `PNG/WebP/JPG/BMP`, and `SVG`).
+Package {
+    name: "bigma"
+    version: "0.2.0"
+    src: "."
+    entry: "bigma.main"
+    windows: Windows {
+        product: "Bigma"
+        description: "Bigma — Visual Full-Stack Blood Builder"
+        company: "z3n3x"
+        copyright: "MIT License"
+    }
+    deps: [
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "ui.desktop", allow_ffi: true }
+        Dep { name: "ui.tokens" }
+        Dep { name: "motion" }
+        Dep { name: "image" }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "bigma_win_install_drop",
+            "bigma_win_take_drop",
+        ]
+        windows: Link {
+            c_sources: ["win_drop.c"]
+            c_flags: ["-std=c23", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-Wall", "-Wextra"]
+            libs: ["shell32", "user32", "comctl32"]
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
+        }
+    }
+}

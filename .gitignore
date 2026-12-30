@@ -1,0 +1,10 @@
+*.exe
+*.pdb
+*.obj
+*.o
+*.lib
+*.exp
+exports/
+target/
+.DS_Store
+Thumbs.db

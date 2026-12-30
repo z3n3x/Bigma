@@ -1,0 +1,829 @@
+/// Full-stack `.blood` round-trip serializer & universal `.blood` file importer for Bigma.
+namespace bigma
+
+pub fn sanitize_ident(raw: str, fallback: str) -> str {
+    let out: str = ""
+    let bs: [u8] = raw
+    for i in 0..bs.len() {
+        let b = bs[i]
+        let is_alpha = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+        let is_digit = b >= '0' && b <= '9'
+        if is_alpha || b == '_' || (is_digit && !out.is_empty()) {
+            let ch = std.text.from_utf8_slice([b]) catch { _ => "_" }
+            out.push(ch)
+        } else if b == ' ' || b == '-' || b == '.' {
+            if !out.is_empty() && out.byte(out.len() - 1u64) != '_' {
+                out.push("_")
+            }
+        }
+    }
+    if out.is_empty() { fallback.clone() } else { out }
+}
+
+priv fn escape_pipe(s: str) -> str {
+    s.replace("\\", "\\\\").replace("|", "/").replace("\n", " ").replace("\r", "")
+}
+
+pub fn escape_blood_str(s: str) -> str {
+    s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "")
+}
+
+pub fn fmt_f32_1(val: f32) -> str {
+    let neg = val < 0.0
+    let abs_v = if neg { -val } else { val }
+    let tenths = (abs_v * 10.0 + 0.5).to_u64()
+    let whole = tenths / 10u64
+    let frac = tenths % 10u64
+    let sign = if neg { "-" } else { "" }
+    "$sign$whole.$frac"
+}
+
+priv fn sizing_code(mode: SizeMode, pt: f32) -> str {
+    match mode {
+        .Fill => ".Fill"
+        .Hug => ".Hug"
+        .Fixed => ".Fixed { pt: ${fmt_f32_1(pt)} }"
+    }
+}
+
+priv fn color_expr(hex: str) -> Option<str> {
+    let .Some(c) = parse_hex_color(hex) else { return .None }
+    let r = (ui.clamp01(c.r) * 255.0 + 0.5).to_u64()
+    let g = (ui.clamp01(c.g) * 255.0 + 0.5).to_u64()
+    let b = (ui.clamp01(c.b) * 255.0 + 0.5).to_u64()
+    .Some("ui.Color.srgb(${r}u8, ${g}u8, ${b}u8, ${fmt_f32_1(c.a)})")
+}
+
+priv fn face_expr(weight: u8) -> str {
+    match weight {
+        1u8 => "ui.FACE_MEDIUM"
+        2u8 => "ui.FACE_SEMIBOLD"
+        3u8 => "ui.FACE_BOLD"
+        4u8 => "ui.FACE_MONO"
+        _ => "ui.FACE_REGULAR"
+    }
+}
+
+priv fn emit_indent(mut out: str, spaces: u64) {
+    for _i in 0..spaces {
+        out.push(" ")
+    }
+}
+
+priv fn emit_node_draw(doc: BigmaDoc, node_idx: u64, indent: u64, mut out: str) {
+    let n = doc.nodes[node_idx].clone()
+    if !n.visible {
+        return
+    }
+    let key = escape_blood_str(sanitize_ident(n.name, "node_${n.id}"))
+    let w_expr = sizing_code(n.w_mode, n.w_pt)
+    let h_expr = sizing_code(n.h_mode, n.h_pt)
+
+    let st_parts: Vec<str> = []
+    if n.pad > 0.0 {
+        st_parts.push("pad: ui.Insets.all(${fmt_f32_1(n.pad)})")
+    }
+    if n.radius > 0.0 {
+        st_parts.push("radius: ${fmt_f32_1(n.radius)}")
+    }
+    if n.border_w > 0.0 {
+        st_parts.push("border_w: ${fmt_f32_1(n.border_w)}")
+        if color_expr(n.border_hex) is .Some(bc) {
+            st_parts.push("border: .Some($bc)")
+        }
+    }
+    if color_expr(n.bg_hex) is .Some(bgc) {
+        st_parts.push("bg: .Some($bgc)")
+    }
+    if color_expr(n.text_hex) is .Some(txc) {
+        st_parts.push("color: .Some($txc)")
+    }
+    if n.kind is .Text || n.kind is .Button || n.kind is .Badge || n.kind is .Field {
+        st_parts.push("font: ui.Font.sized(${fmt_f32_1(n.font_pt)}, ${face_expr(n.font_weight)})")
+    }
+    let style_code = if st_parts.is_empty() {
+        "ui.StyleId.none()"
+    } else {
+        "v.style(ui.Style { ${std.text.join(st_parts, ", ")} })"
+    }
+
+    if node_is_container(n.kind) {
+        let call_fn = if n.kind is .Row { "v.row" } else { "v.col" }
+        let align_str = match n.align_mode {
+            1u8 => ", align: .Center"
+            2u8 => ", align: .End"
+            _ => ""
+        }
+        let just_str = match n.justify_mode {
+            1u8 => ", justify: .Center"
+            2u8 => ", justify: .End"
+            3u8 => ", justify: .SpaceBetween"
+            _ => ""
+        }
+        let box_w = if n.id == 1u64 { ".Fill" } else { w_expr }
+        let box_h = if n.id == 1u64 { ".Fill" } else { h_expr }
+        emit_indent(mut out, indent)
+        out.push("$call_fn(\"$key\", ui.Box { w: $box_w, h: $box_h, gap: ${fmt_f32_1(n.gap)}$align_str$just_str, style: $style_code }) { mut v =>\n")
+        for i in 0..doc.nodes.len() {
+            if doc.nodes[i].parent_id == n.id {
+                emit_node_draw(doc, i, indent + 4u64, mut out)
+            }
+        }
+        emit_indent(mut out, indent)
+        out.push("}\n")
+        return
+    }
+
+    match n.kind {
+        .Text | .Badge => {
+            emit_indent(mut out, indent)
+            out.push("v.text_box(\"$key\", \"${escape_blood_str(n.text)}\", $w_expr, $h_expr, $style_code)\n")
+        }
+        .Button => {
+            let msg_var = sanitize_ident(
+                if n.action_msg.is_empty() { n.name.clone() } else { n.action_msg.clone() },
+                "Click_${n.id}",
+            )
+            emit_indent(mut out, indent)
+            out.push("v.button_box(\"$key\", \"${escape_blood_str(n.text)}\", $w_expr, $h_expr, $style_code, .$msg_var)\n")
+        }
+        .Field => {
+            emit_indent(mut out, indent)
+            out.push("v.field(\"$key\", \"${escape_blood_str(n.text)}\", s.input_text, ui.FieldSpec { w: $w_expr, h: $h_expr, style: $style_code }) { move next => .EditInput(move next) }\n")
+        }
+        .Divider => {
+            emit_indent(mut out, indent)
+            out.push("v.rect(\"$key\", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: $style_code })\n")
+        }
+        _ => {}
+    }
+}
+
+pub fn collect_button_actions(doc: BigmaDoc) -> Vec<(str, i64)> {
+    let actions: Vec<(str, i64)> = []
+    for i in 0..doc.nodes.len() {
+        if doc.nodes[i].kind is .Button {
+            let raw = if doc.nodes[i].action_msg.is_empty() {
+                doc.nodes[i].name.clone()
+            } else {
+                doc.nodes[i].action_msg.clone()
+            }
+            let ident = sanitize_ident(raw, "Click_${doc.nodes[i].id}")
+            let seen = false
+            for j in 0..actions.len() {
+                if actions[j].0 == ident {
+                    seen = true
+                }
+            }
+            if !seen && ident != "EditInput" && ident != "Quit" {
+                actions.push((ident, doc.nodes[i].route_idx))
+            }
+        }
+    }
+    actions
+}
+
+/// Generates a full-stack `.blood` file combining lossless `@bigma:*` metadata,
+/// `@derive(std.Json, sql.Row)` model, `@derive(http.Api)` service, and `pkg/ui` view + state loop.
+pub fn export_blood(doc: BigmaDoc) -> str {
+    let out: str = ""
+    out.push("/// Generated by Bigma v0.2 — Full-Stack Blood UI + HTTP API + bsqlite in one .blood file.\n")
+    out.push("/// Re-open or drag-and-drop this file into Bigma to edit UI & Backend visually.\n")
+    out.push("// @bigma:meta|${escape_pipe(doc.app_ns)}|${escape_pipe(doc.window_title)}|${escape_pipe(doc.model_name)}|${escape_pipe(doc.table_name)}|${escape_pipe(doc.service_name)}\n")
+
+    for i in 0..doc.db_fields.len() {
+        let f = doc.db_fields[i].clone()
+        out.push("// @bigma:db|${escape_pipe(f.name)}|${escape_pipe(f.ty)}|${escape_pipe(f.sql_type)}\n")
+    }
+    for i in 0..doc.routes.len() {
+        let r = doc.routes[i].clone()
+        out.push("// @bigma:route|${escape_pipe(r.method)}|${escape_pipe(r.path)}|${escape_pipe(r.fn_name)}|${escape_pipe(r.ret_ty)}|${escape_pipe(r.summary)}\n")
+    }
+    for i in 0..doc.nodes.len() {
+        let n = doc.nodes[i].clone()
+        let vis = if n.visible { "1" } else { "0" }
+        out.push("// @bigma:node|${n.id}|${n.parent_id}|${node_kind_tag(n.kind)}|${escape_pipe(n.name)}|${size_mode_tag(n.w_mode)}|${fmt_f32_1(n.w_pt)}|${size_mode_tag(n.h_mode)}|${fmt_f32_1(n.h_pt)}|${fmt_f32_1(n.gap)}|${fmt_f32_1(n.pad)}|${fmt_f32_1(n.radius)}|${fmt_f32_1(n.border_w)}|${escape_pipe(n.bg_hex)}|${escape_pipe(n.border_hex)}|${escape_pipe(n.text_hex)}|${fmt_f32_1(n.font_pt)}|${n.font_weight}|${n.align_mode}|${n.justify_mode}|${escape_pipe(n.text)}|${escape_pipe(n.action_msg)}|${n.route_idx}|$vis\n")
+    }
+
+    let ns = sanitize_ident(doc.app_ns, "bigma_app")
+    let model_ty = sanitize_ident(doc.model_name, "Record")
+    let svc_ty = sanitize_ident(doc.service_name, "Backend")
+    let tbl = sanitize_ident(doc.table_name, "records")
+
+    out.push("\nnamespace $ns\n\n")
+
+    // 1. Data Model (@derive(std.Json, sql.Row))
+    out.push("// --- 1. Data Model & Embedded SQLite Schema (bsqlite) ---\n")
+    out.push("@derive(std.Json, sql.Row, Eq, Show)\n")
+    out.push("pub struct $model_ty {\n")
+    if doc.db_fields.is_empty() {
+        out.push("    pub id: i64\n")
+    } else {
+        for i in 0..doc.db_fields.len() {
+            let fnm = sanitize_ident(doc.db_fields[i].name, "col_$i")
+            let fty = doc.db_fields[i].ty.trim()
+            let eff_ty = if fty.is_empty() { "str" } else { fty }
+            out.push("    pub $fnm: $eff_ty\n")
+        }
+    }
+    out.push("}\n\n")
+
+    let cols_sql: Vec<str> = []
+    for i in 0..doc.db_fields.len() {
+        let fnm = sanitize_ident(doc.db_fields[i].name, "col_$i")
+        cols_sql.push("$fnm ${doc.db_fields[i].sql_type}")
+    }
+    let schema_ddl = if cols_sql.is_empty() {
+        "CREATE TABLE IF NOT EXISTS $tbl(id INTEGER PRIMARY KEY, title TEXT)"
+    } else {
+        "CREATE TABLE IF NOT EXISTS $tbl(${std.text.join(cols_sql, ", ")})"
+    }
+    out.push("pub const SCHEMA_SQL: str = \"${escape_blood_str(schema_ddl)}\"\n\n")
+
+    // 2. Typed HTTP Service (@derive(http.Api))
+    out.push("// --- 2. Backend HTTP Service (@derive(http.Api)) ---\n")
+    out.push("@derive(http.Api)\n")
+    out.push("pub service $svc_ty {\n")
+    if doc.routes.is_empty() {
+        out.push("    @http.get(path: \"/health\")\n")
+        out.push("    fn health() -> str\n")
+    } else {
+        for i in 0..doc.routes.len() {
+            let r = doc.routes[i].clone()
+            let verb = if r.method == "POST" {
+                "post"
+            } else if r.method == "DELETE" {
+                "delete"
+            } else {
+                "get"
+            }
+            let rfn = sanitize_ident(r.fn_name, "route_$i")
+            let rty = if r.ret_ty.trim().is_empty() { "str" } else { r.ret_ty.trim() }
+            out.push("    @http.$verb(path: \"${escape_blood_str(r.path)}\")\n")
+            out.push("    fn $rfn() -> $rty\n")
+        }
+    }
+    out.push("}\n\n")
+
+    // 3. UI Messages & State
+    let actions = collect_button_actions(doc)
+    out.push("// --- 3. Native & Wasm Reactive UI (pkg/ui) ---\n")
+    out.push("pub enum Msg {\n")
+    out.push("    EditInput(str)\n")
+    for i in 0..actions.len() {
+        out.push("    ${actions[i].0}\n")
+    }
+    out.push("    Quit\n")
+    out.push("}\n\n")
+
+    out.push("pub struct State {\n")
+    out.push("    pub input_text: str = \"\"\n")
+    out.push("    pub status: str = \"Ready\"\n")
+    out.push("    pub requests_sent: u64 = 0u64\n")
+    out.push("}\n\n")
+
+    // 4. Draw tree
+    out.push("pub fn draw(s: State, mut v: ui.View<Msg>) {\n")
+    out.push("    v.key(ui.KeyIn.Escape, ui.Mods {}, .Quit)\n")
+    if !doc.nodes.is_empty() {
+        emit_node_draw(doc, 0u64, 4u64, mut out)
+    }
+    out.push("}\n\n")
+
+    // 5. Update handler wiring UI buttons to Backend routes
+    out.push("pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {\n")
+    out.push("    match move msg {\n")
+    out.push("        .EditInput(next) => { s.input_text = move next }\n")
+    for i in 0..actions.len() {
+        let act_name = actions[i].0.clone()
+        let r_ix = actions[i].1
+        if r_ix >= 0 && r_ix.to_u64() < doc.routes.len() {
+            let rt = doc.routes[r_ix.to_u64()].clone()
+            out.push("        .$act_name => {\n")
+            out.push("            s.requests_sent += 1u64\n")
+            out.push("            s.status = \"${escape_blood_str(rt.method)} ${escape_blood_str(rt.path)} -> ${escape_blood_str(rt.fn_name)}()\"\n")
+            out.push("        }\n")
+        } else {
+            out.push("        .$act_name => { s.requests_sent += 1u64 }\n")
+        }
+    }
+    out.push("        .Quit => cmds.quit()\n")
+    out.push("    }\n")
+    out.push("    move cmds\n")
+    out.push("}\n\n")
+
+    let win_w = if !doc.nodes.is_empty() { doc.nodes[0].w_pt } else { 680.0 }
+    let win_h = if !doc.nodes.is_empty() { doc.nodes[0].h_pt } else { 440.0 }
+    out.push("pub fn main() -> u8 {\n")
+    out.push("    provide { ui.WindowHost } {\n")
+    out.push("        ui.run(\"${escape_blood_str(doc.window_title)}\", ${fmt_f32_1(win_w)}, ${fmt_f32_1(win_h)}, State {}, draw, on)\n")
+    out.push("    }\n")
+    out.push("}\n")
+    out
+}
+
+/// Emits standalone UI-only Blood source (`pkg/ui` + `std`) used when compiling a direct `.exe`
+/// or `.wasm` binary from Bigma without requiring an external SQLite server configuration.
+pub fn export_standalone_ui_blood(doc: BigmaDoc, ns_override: str) -> str {
+    let out: str = ""
+    out.push("namespace $ns_override\n\n")
+    let actions = collect_button_actions(doc)
+    out.push("pub enum Msg {\n")
+    out.push("    EditInput(str)\n")
+    for i in 0..actions.len() {
+        out.push("    ${actions[i].0}\n")
+    }
+    out.push("    Quit\n")
+    out.push("}\n\n")
+
+    out.push("pub struct State {\n")
+    out.push("    pub input_text: str = \"\"\n")
+    out.push("    pub status: str = \"Ready\"\n")
+    out.push("    pub requests_sent: u64 = 0u64\n")
+    out.push("}\n\n")
+
+    out.push("pub fn draw(s: State, mut v: ui.View<Msg>) {\n")
+    out.push("    v.key(ui.KeyIn.Escape, ui.Mods {}, .Quit)\n")
+    if !doc.nodes.is_empty() {
+        emit_node_draw(doc, 0u64, 4u64, mut out)
+    }
+    out.push("}\n\n")
+
+    out.push("pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {\n")
+    out.push("    match move msg {\n")
+    out.push("        .EditInput(next) => { s.input_text = move next }\n")
+    for i in 0..actions.len() {
+        out.push("        .${actions[i].0} => { s.requests_sent += 1u64 }\n")
+    }
+    out.push("        .Quit => cmds.quit()\n")
+    out.push("    }\n")
+    out.push("    move cmds\n")
+    out.push("}\n\n")
+
+    let win_w = if !doc.nodes.is_empty() { doc.nodes[0].w_pt } else { 680.0 }
+    let win_h = if !doc.nodes.is_empty() { doc.nodes[0].h_pt } else { 440.0 }
+    out.push("pub fn main() -> u8 {\n")
+    out.push("    provide { ui.WindowHost } {\n")
+    out.push("        ui.run(\"${escape_blood_str(doc.window_title)}\", ${fmt_f32_1(win_w)}, ${fmt_f32_1(win_h)}, State {}, draw, on)\n")
+    out.push("    }\n")
+    out.push("}\n")
+    out
+}
+
+priv fn parse_f32_or(s: str, fb: f32) -> f32 {
+    let v = std.num.parse_f64(s.trim()) catch { _ => return fb }
+    v.to_f32()
+}
+
+priv fn parse_u64_or(s: str, fb: u64) -> u64 {
+    std.num.parse_u64(s.trim()) catch { _ => fb }
+}
+
+priv fn parse_i64_or(s: str, fb: i64) -> i64 {
+    std.num.parse_i64(s.trim()) catch { _ => fb }
+}
+
+pub fn basename_of(path: str) -> str {
+    let bs: [u8] = path
+    let last_sep: i64 = -1
+    for i in 0..bs.len() {
+        if bs[i] == '/' || bs[i] == '\\' {
+            last_sep = i.to_i64()
+        }
+    }
+    if last_sep < 0 {
+        return path.clone()
+    }
+    let start = (last_sep + 1).to_u64()
+    if start >= path.len() {
+        return path.clone()
+    }
+    path[start..path.len()].clone()
+}
+
+pub fn strip_known_ext(fname: str) -> str {
+    let bs: [u8] = fname
+    let dot: i64 = -1
+    for i in 0..bs.len() {
+        if bs[i] == '.' {
+            dot = i.to_i64()
+        }
+    }
+    if dot <= 0 {
+        fname.clone()
+    } else {
+        fname[0u64..dot.to_u64()].clone()
+    }
+}
+
+priv fn first_quoted(line: str) -> Option<str> {
+    let q0 = line.find("\"") catch { _ => return .None }
+    let rest_start = q0 + 1u64
+    if rest_start >= line.len() {
+        return .None
+    }
+    let q1 = line.find_from("\"", rest_start) catch { _ => return .None }
+    .Some(line[rest_start..q1].clone())
+}
+
+priv fn second_quoted(line: str) -> Option<str> {
+    let q0 = line.find("\"") catch { _ => return .None }
+    let q1 = line.find_from("\"", q0 + 1u64) catch { _ => return .None }
+    let q2 = line.find_from("\"", q1 + 1u64) catch { _ => return .None }
+    let q3 = line.find_from("\"", q2 + 1u64) catch { _ => return .None }
+    .Some(line[(q2 + 1u64)..q3].clone())
+}
+
+priv fn count_byte(line: str, target: u8) -> u64 {
+    let n: u64 = 0u64
+    let bs: [u8] = line
+    let in_str = false
+    let esc = false
+    for i in 0..bs.len() {
+        let b = bs[i]
+        if in_str {
+            if esc {
+                esc = false
+            } else if b == '\\' {
+                esc = true
+            } else if b == '"' {
+                in_str = false
+            }
+        } else {
+            if b == '"' {
+                in_str = true
+            } else if b == '/' && i + 1u64 < bs.len() && bs[i + 1u64] == '/' {
+                return n
+            } else if b == target {
+                n += 1u64
+            }
+        }
+    }
+    n
+}
+
+pub fn import_blood(path: str, src: str) -> BigmaDoc {
+    let fname = basename_of(path)
+    let stem = sanitize_ident(strip_known_ext(fname), "imported_app")
+    let lines = src.lines()
+
+    if src.contains("// @bigma:node|") {
+        let nodes: Vec<Node> = []
+        let db_fields: Vec<DbField> = []
+        let routes: Vec<ApiRoute> = []
+        let app_ns = stem.clone()
+        let win_title = fname.clone()
+        let model_name = "Record"
+        let table_name = "records"
+        let service_name = "Api"
+        let max_id: u64 = 1u64
+
+        for i in 0..lines.len() {
+            let ln = lines[i].trim()
+            if ln.starts_with("// @bigma:meta|") {
+                let parts = ln.split("|")
+                if parts.len() >= 6u64 {
+                    app_ns = parts[1].clone()
+                    win_title = parts[2].clone()
+                    model_name = parts[3].clone()
+                    table_name = parts[4].clone()
+                    service_name = parts[5].clone()
+                }
+            } else if ln.starts_with("// @bigma:db|") {
+                let parts = ln.split("|")
+                if parts.len() >= 4u64 {
+                    db_fields.push(DbField {
+                        name: parts[1].clone()
+                        ty: parts[2].clone()
+                        sql_type: parts[3].clone()
+                    })
+                }
+            } else if ln.starts_with("// @bigma:route|") {
+                let parts = ln.split("|")
+                if parts.len() >= 6u64 {
+                    routes.push(ApiRoute {
+                        method: parts[1].clone()
+                        path: parts[2].clone()
+                        fn_name: parts[3].clone()
+                        ret_ty: parts[4].clone()
+                        summary: parts[5].clone()
+                    })
+                }
+            } else if ln.starts_with("// @bigma:node|") {
+                let parts = ln.split("|")
+                if parts.len() >= 24u64 {
+                    let nid = parse_u64_or(parts[1], nodes.len() + 1u64)
+                    if nid >= max_id {
+                        max_id = nid + 1u64
+                    }
+                    let nd = Node {
+                        id: nid
+                        parent_id: parse_u64_or(parts[2], 0u64)
+                        kind: node_kind_from_tag(parts[3])
+                        name: parts[4].clone()
+                        w_mode: size_mode_from_tag(parts[5])
+                        w_pt: parse_f32_or(parts[6], 120.0)
+                        h_mode: size_mode_from_tag(parts[7])
+                        h_pt: parse_f32_or(parts[8], 32.0)
+                        gap: parse_f32_or(parts[9], 0.0)
+                        pad: parse_f32_or(parts[10], 0.0)
+                        radius: parse_f32_or(parts[11], 0.0)
+                        border_w: parse_f32_or(parts[12], 0.0)
+                        bg_hex: parts[13].clone()
+                        border_hex: parts[14].clone()
+                        text_hex: parts[15].clone()
+                        font_pt: parse_f32_or(parts[16], 13.0)
+                        font_weight: parse_u64_or(parts[17], 0u64).to_u8()
+                        align_mode: parse_u64_or(parts[18], 0u64).to_u8()
+                        justify_mode: parse_u64_or(parts[19], 0u64).to_u8()
+                        text: parts[20].clone()
+                        action_msg: parts[21].clone()
+                        route_idx: parse_i64_or(parts[22], -1)
+                        visible: parts[23] != "0"
+                        expanded: true
+                    }
+                    nodes.push(move nd)
+                }
+            }
+        }
+
+        if !nodes.is_empty() {
+            return BigmaDoc {
+                file_name: fname
+                file_path: path.clone()
+                app_ns
+                window_title: win_title
+                model_name
+                table_name
+                service_name
+                next_id: max_id + 1u64
+                nodes: move nodes
+                db_fields: move db_fields
+                routes: move routes
+                raw_imported_source: ""
+            }
+        }
+    }
+
+    // Universal heuristic importer for any arbitrary `.blood` file!
+    let app_ns = stem.clone()
+    let win_title = "Imported — $fname"
+    let model_name = "StateModel"
+    let service_name = "AppService"
+    let db_fields: Vec<DbField> = []
+    let routes: Vec<ApiRoute> = []
+    let nodes: Vec<Node> = []
+
+    nodes.push(make_node(
+        1u64, 0u64, "Frame — $fname", .Frame,
+        .Fixed, 680.0, .Fixed, 440.0,
+        12.0, 20.0, 6.0, 1.0,
+        "#0C0C0C", "#343230", "#EFEDE7",
+        13.0, 0u8, "", "", -1,
+    ))
+
+    let next_id: u64 = 2u64
+    let parent_stack: Vec<(u64, i64)> = [(1u64, 0i64)]
+    let brace_depth: i64 = 0i64
+    let pending_http_verb: str = ""
+    let pending_http_path: str = ""
+    let in_struct = false
+
+    for i in 0..lines.len() {
+        let raw_ln = lines[i]
+        let ln = raw_ln.trim()
+
+        if ln.starts_with("namespace ") {
+            app_ns = ln[10u64..ln.len()].trim()
+        } else if ln.starts_with("pub struct ") || ln.starts_with("struct ") {
+            let after = if ln.starts_with("pub struct ") {
+                ln[11u64..ln.len()].trim()
+            } else {
+                ln[7u64..ln.len()].trim()
+            }
+            let sp = after.find(" ") catch { _ => after.find("{") catch { _ => after.len() } }
+            if sp > 0u64 {
+                model_name = after[0u64..sp].trim()
+                in_struct = !ln.contains("}")
+            }
+        } else if in_struct {
+            if ln.contains("}") {
+                in_struct = false
+            } else if ln.contains(":") && !ln.starts_with("//") && db_fields.len() < 8u64 {
+                let clean = if ln.starts_with("pub ") {
+                    ln[4u64..ln.len()].trim()
+                } else if ln.starts_with("priv ") {
+                    ln[5u64..ln.len()].trim()
+                } else {
+                    ln.clone()
+                }
+                let colon = clean.find(":") catch { _ => 0u64 }
+                if colon > 0u64 {
+                    let fnm = clean[0u64..colon].trim()
+                    let rhs = clean[(colon + 1u64)..clean.len()].trim()
+                    let end_ty = rhs.find(",") catch { _ => rhs.find("=") catch { _ => rhs.len() } }
+                    let fty = rhs[0u64..end_ty].trim()
+                    db_fields.push(DbField { name: fnm, ty: fty, sql_type: "TEXT" })
+                }
+            }
+        }
+
+        if ln.starts_with("@http.get") || ln.starts_with("@http.post") || ln.starts_with("@http.delete") {
+            pending_http_verb = if ln.starts_with("@http.post") {
+                "POST"
+            } else if ln.starts_with("@http.delete") {
+                "DELETE"
+            } else {
+                "GET"
+            }
+            pending_http_path = first_quoted(ln) ?? "/api"
+        } else if !pending_http_verb.is_empty() && ln.contains("fn ") {
+            let fn_pos = ln.find("fn ") catch { _ => 0u64 }
+            let after_fn = ln[(fn_pos + 3u64)..ln.len()]
+            let par = after_fn.find("(") catch { _ => after_fn.len() }
+            let fn_nm = after_fn[0u64..par].trim()
+            let arrow = ln.find("->") catch { _ => 0u64 }
+            let rty = if arrow > 0u64 { ln[(arrow + 2u64)..ln.len()].trim() } else { "()" }
+            routes.push(ApiRoute {
+                method: pending_http_verb.clone()
+                path: pending_http_path.clone()
+                fn_name: fn_nm
+                ret_ty: rty
+                summary: "Imported from $fname"
+            })
+            pending_http_verb = ""
+        }
+
+        if ln.contains("ui.run(") || ln.contains("ui.Window.open(") {
+            if first_quoted(ln) is .Some(q) {
+                win_title = q
+            }
+        }
+
+        let cur_parent = parent_stack[parent_stack.len() - 1u64].0
+        let opens = count_byte(raw_ln, '{').to_i64()
+        let closes = count_byte(raw_ln, '}').to_i64()
+
+        if nodes.len() < 40u64 && !ln.starts_with("//") {
+            if ln.contains("v.col(") || ln.contains("v.vstack(") || ln.contains("v.scroll(") {
+                let nm = first_quoted(ln) ?? "Col_${next_id}"
+                let nid = next_id
+                next_id += 1u64
+                nodes.push(make_node(
+                    nid, cur_parent, nm, .Card,
+                    .Fill, 0.0, .Hug, 0.0,
+                    8.0, 12.0, 4.0, 1.0,
+                    "#131211", "#343230", "#EFEDE7",
+                    13.0, 0u8, "", "", -1,
+                ))
+                if opens > closes {
+                    parent_stack.push((nid, brace_depth + opens - closes))
+                }
+            } else if ln.contains("v.row(") || ln.contains("v.hstack(") || ln.contains("v.row_ix(") {
+                let nm = first_quoted(ln) ?? "Row_${next_id}"
+                let nid = next_id
+                next_id += 1u64
+                let rnode = make_node(
+                    nid, cur_parent, nm, .Row,
+                    .Fill, 0.0, .Hug, 0.0,
+                    8.0, 6.0, 4.0, 0.0,
+                    "none", "none", "#EFEDE7",
+                    13.0, 0u8, "", "", -1,
+                )
+                rnode.align_mode = 1u8
+                nodes.push(move rnode)
+                if opens > closes {
+                    parent_stack.push((nid, brace_depth + opens - closes))
+                }
+            } else if ln.contains("v.button") || ln.contains("ui.kit.button(") {
+                let key_q = first_quoted(ln) ?? "button_${next_id}"
+                let lbl_q = second_quoted(ln) ?? key_q.clone()
+                let nid = next_id
+                next_id += 1u64
+                nodes.push(make_node(
+                    nid, cur_parent, key_q, .Button,
+                    .Hug, 130.0, .Fixed, 32.0,
+                    0.0, 12.0, 3.0, 0.0,
+                    "#DC1F3A", "#FF4258", "#FFFFFF",
+                    12.5, 2u8, lbl_q, "Action_${nid}", -1,
+                ))
+            } else if ln.contains("ui.kit.switch(") || ln.contains("v.toggle(") {
+                let key_q = first_quoted(ln) ?? "switch_${next_id}"
+                let lbl_q = second_quoted(ln) ?? "Toggle $key_q"
+                let nid = next_id
+                next_id += 1u64
+                nodes.push(make_node(
+                    nid, cur_parent, key_q, .Card,
+                    .Fill, 0.0, .Fixed, 34.0,
+                    8.0, 8.0, 4.0, 1.0,
+                    "#131211", "#343230", "#EFEDE7",
+                    12.5, 1u8, lbl_q.clone(), "", -1,
+                ))
+                let tid = next_id
+                next_id += 1u64
+                nodes.push(make_node(
+                    tid, nid, "${lbl_q}_lbl", .Text,
+                    .Fill, 0.0, .Hug, 0.0,
+                    0.0, 0.0, 0.0, 0.0,
+                    "none", "none", "#EFEDE7",
+                    12.5, 1u8, "[Switch]  $lbl_q", "", -1,
+                ))
+            } else if ln.contains("v.field(") || ln.contains("v.text_field(") {
+                let key_q = first_quoted(ln) ?? "field_${next_id}"
+                let lbl_q = second_quoted(ln) ?? key_q.clone()
+                let nid = next_id
+                next_id += 1u64
+                nodes.push(make_node(
+                    nid, cur_parent, key_q, .Field,
+                    .Fill, 220.0, .Fixed, 32.0,
+                    0.0, 10.0, 3.0, 1.0,
+                    "#0A0A0A", "#343230", "#EFEDE7",
+                    12.5, 0u8, lbl_q, "", -1,
+                ))
+            } else if ln.contains("v.text(") || ln.contains("v.text_box(") || ln.contains("v.label(") {
+                let q1 = first_quoted(ln) ?? "Text"
+                let q2 = if ln.contains("v.label(") { q1.clone() } else { second_quoted(ln) ?? q1.clone() }
+                let nid = next_id
+                next_id += 1u64
+                nodes.push(make_node(
+                    nid, cur_parent, q1, .Text,
+                    .Hug, 0.0, .Hug, 0.0,
+                    0.0, 0.0, 0.0, 0.0,
+                    "none", "none", "#EFEDE7",
+                    13.5, 1u8, q2, "", -1,
+                ))
+            } else if ln.contains("v.canvas(") || ln.contains("v.canvas_static(") {
+                let key_q = first_quoted(ln) ?? "canvas"
+                let nid = next_id
+                next_id += 1u64
+                nodes.push(make_node(
+                    nid, cur_parent, "Canvas ($key_q)", .Badge,
+                    .Fill, 0.0, .Fixed, 40.0,
+                    0.0, 10.0, 3.0, 1.0,
+                    "#1E1A13", "#5C4F35", "#D1BC8C",
+                    12.0, 4u8, "ui.canvas vector surface · \"$key_q\"", "", -1,
+                ))
+            }
+        }
+
+        brace_depth += opens - closes
+        while parent_stack.len() > 1u64 && brace_depth < parent_stack[parent_stack.len() - 1u64].1 {
+            let fallback_pair: (u64, i64) = (1u64, 0i64)
+            let _ = parent_stack.pop() catch { _ => fallback_pair }
+        }
+    }
+
+    if nodes.len() == 1u64 {
+        nodes.push(make_node(
+            2u64, 1u64, "Imported Module Title", .Text,
+            .Hug, 0.0, .Hug, 0.0,
+            0.0, 0.0, 0.0, 0.0,
+            "none", "none", "#FFFFFF",
+            18.0, 3u8, "Module: $app_ns ($fname)", "", -1,
+        ))
+        nodes.push(make_node(
+            3u64, 1u64, "Source Summary Card", .Card,
+            .Fill, 0.0, .Hug, 0.0,
+            8.0, 14.0, 4.0, 1.0,
+            "#131211", "#343230", "#EFEDE7",
+            13.0, 0u8, "", "", -1,
+        ))
+        nodes.push(make_node(
+            4u64, 3u64, "Summary Info", .Text,
+            .Fill, 0.0, .Hug, 0.0,
+            0.0, 0.0, 0.0, 0.0,
+            "none", "none", "#A8A195",
+            12.5, 4u8, "${lines.len()} lines loaded · Add UI layers or click Export!", "", -1,
+        ))
+        next_id = 5u64
+    }
+
+    if db_fields.is_empty() {
+        db_fields.push(DbField { name: "id", ty: "i64", sql_type: "INTEGER PRIMARY KEY" })
+        db_fields.push(DbField { name: "payload", ty: "str", sql_type: "TEXT NOT NULL" })
+    }
+    if routes.is_empty() {
+        routes.push(ApiRoute {
+            method: "GET"
+            path: "/state"
+            fn_name: "get_state"
+            ret_ty: model_name.clone()
+            summary: "Auto-exposed state endpoint for $fname"
+        })
+    }
+
+    BigmaDoc {
+        file_name: fname
+        file_path: path.clone()
+        app_ns
+        window_title: win_title
+        model_name
+        table_name: "${stem}_rows"
+        service_name
+        next_id
+        nodes: move nodes
+        db_fields: move db_fields
+        routes: move routes
+        raw_imported_source: src.clone()
+    }
+}

@@ -1,0 +1,648 @@
+/// Multi-target Export Engine for Bigma:
+/// - `.blood` (Single-file Full-Stack `pkg/ui` + `@derive(http.Api)` + `bsqlite` + `@bigma:*`)
+/// - `.exe`   (Standalone Native Windows x86_64 Direct3D 12 GPU executable via `blood build`)
+/// - `Web`    (Interactive `.html` in `blood-lang.org` theme + `.web.blood` Wasm entry + `.wasm` build)
+/// - `PNG`, `WebP`, `JPG`, `BMP` (Offscreen GPU artboard raster render at 1x or 2x via `pkg/image`)
+/// - `SVG`    (Clean scalable vector geometry & typography exported from laid-out `ui.Scene` rects)
+namespace bigma
+
+priv fn ensure_extension(path: str, ext: str) -> str {
+    let suffix = ".$ext"
+    if path.ends_with(suffix) {
+        path.clone()
+    } else {
+        "$path$suffix"
+    }
+}
+
+priv fn sibling_with_ext(path: str, new_ext: str) -> str {
+    let bs: [u8] = path
+    let last_sep: i64 = -1
+    let last_dot: i64 = -1
+    for i in 0..bs.len() {
+        if bs[i] == '/' || bs[i] == '\\' {
+            last_sep = i.to_i64()
+        } else if bs[i] == '.' {
+            last_dot = i.to_i64()
+        }
+    }
+    if last_dot > last_sep && last_dot > 0 {
+        "${path[0u64..last_dot.to_u64()]}.$new_ext"
+    } else {
+        "$path.$new_ext"
+    }
+}
+
+// ---- Clean Artboard-Only Draw (zero editor chrome or selection outlines) ----
+priv fn clean_node_sizing(mode: SizeMode, pt: f32) -> ui.Sizing {
+    match mode {
+        .Fill => .Fill
+        .Hug => .Hug
+        .Fixed => .Fixed { pt }
+    }
+}
+
+priv fn clean_node_face(weight: u8) -> u8 {
+    match weight {
+        1u8 => ui.FACE_MEDIUM
+        2u8 => ui.FACE_SEMIBOLD
+        3u8 => ui.FACE_BOLD
+        4u8 => ui.FACE_MONO
+        _ => ui.FACE_REGULAR
+    }
+}
+
+priv fn draw_clean_node(doc: BigmaDoc, node_idx: u64, mut v: ui.View<u64>) {
+    let n = doc.nodes[node_idx].clone()
+    if !n.visible {
+        return
+    }
+    let w_sz = if n.id == 1u64 { ui.Sizing.Fill } else { clean_node_sizing(n.w_mode, n.w_pt) }
+    let h_sz = if n.id == 1u64 { ui.Sizing.Fill } else { clean_node_sizing(n.h_mode, n.h_pt) }
+
+    let bg_col = parse_hex_color(n.bg_hex)
+    let bd_col: Option<ui.Color> = if n.border_w > 0.0 { parse_hex_color(n.border_hex) } else { .None }
+    let tx_col = parse_hex_color(n.text_hex) ?? ui.Color.srgb(239u8, 237u8, 231u8, 1.0)
+
+    let align_v: ui.Align = match n.align_mode {
+        1u8 => .Center
+        2u8 => .End
+        _ => .Start
+    }
+    let just_v: ui.Justify = match n.justify_mode {
+        1u8 => .Center
+        2u8 => .End
+        3u8 => .SpaceBetween
+        _ => .Start
+    }
+
+    let key = "n_${n.id}"
+    if node_is_container(n.kind) {
+        let st = v.style(ui.Style {
+            pad: ui.Insets.all(n.pad)
+            radius: n.radius
+            border_w: n.border_w
+            border: bd_col
+            bg: bg_col
+            clip_children: n.kind is .Frame
+        })
+        let bx = ui.Box {
+            w: w_sz
+            h: h_sz
+            gap: n.gap
+            align: align_v
+            justify: just_v
+            style: st
+        }
+        if n.kind is .Row {
+            v.row(key, bx) { mut v =>
+                for i in 0..doc.nodes.len() {
+                    if doc.nodes[i].parent_id == n.id {
+                        draw_clean_node(doc, i, mut v)
+                    }
+                }
+            }
+        } else {
+            v.col(key, bx) { mut v =>
+                for i in 0..doc.nodes.len() {
+                    if doc.nodes[i].parent_id == n.id {
+                        draw_clean_node(doc, i, mut v)
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    match n.kind {
+        .Text => {
+            let st = v.style(ui.Style {
+                color: .Some(tx_col)
+                font: ui.Font.sized(n.font_pt, clean_node_face(n.font_weight))
+            })
+            v.text_box(key, n.text, w_sz, h_sz, st)
+        }
+        .Badge => {
+            let st = v.style(ui.Style {
+                pad: ui.Insets.xy(n.pad, 3.0)
+                radius: n.radius
+                border_w: n.border_w
+                border: bd_col
+                bg: bg_col
+                color: .Some(tx_col)
+                font: ui.Font.sized(n.font_pt, clean_node_face(n.font_weight))
+            })
+            v.row(key, ui.Box { w: w_sz, h: h_sz, align: .Center, justify: .Center, style: st }) { mut v =>
+                v.text("lbl", n.text, st)
+            }
+        }
+        .Button => {
+            let base_bg = bg_col ?? ui.Color.srgb(220u8, 31u8, 58u8, 1.0)
+            let st = v.style(ui.Style {
+                pad: ui.Insets.xy(n.pad, 4.0)
+                radius: n.radius
+                border_w: n.border_w
+                border: bd_col
+                bg: .Some(base_bg)
+                color: .Some(tx_col)
+                font: ui.Font.aligned(n.font_pt, clean_node_face(n.font_weight), .Center)
+            })
+            v.button_box(key, n.text, w_sz, h_sz, st, n.id)
+        }
+        .Field => {
+            let base_bg = bg_col ?? ui.Color.srgb(10u8, 10u8, 10u8, 1.0)
+            let st = v.style(ui.Style {
+                pad: ui.Insets.xy(n.pad, 4.0)
+                radius: n.radius
+                border_w: n.border_w
+                border: bd_col
+                bg: .Some(base_bg)
+                color: .Some(tx_col)
+                font: ui.Font.sized(n.font_pt, clean_node_face(n.font_weight))
+            })
+            v.row(key, ui.Box { w: w_sz, h: h_sz, align: .Center, style: st }) { mut v =>
+                v.text("ph", n.text, st)
+            }
+        }
+        .Divider => {
+            let base_bg = bg_col ?? ui.Color.srgb(52u8, 50u8, 48u8, 1.0)
+            let st = v.style(ui.Style { bg: .Some(base_bg) })
+            v.rect(key, ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st })
+        }
+        _ => {}
+    }
+}
+
+priv struct CleanExportSnap {
+    pub doc: BigmaDoc
+    pub scale: f32
+}
+
+priv fn draw_export_surface(snap: CleanExportSnap, mut v: ui.View<u64>) {
+    let root_bg = if !snap.doc.nodes.is_empty() {
+        parse_hex_color(snap.doc.nodes[0].bg_hex) ?? ui.Color.srgb(12u8, 12u8, 12u8, 1.0)
+    } else {
+        ui.Color.srgb(12u8, 12u8, 12u8, 1.0)
+    }
+    let st = v.style(ui.Style {
+        bg: .Some(root_bg)
+        scale: snap.scale
+        anchor_x: 0.0
+        anchor_y: 0.0
+    })
+    let base_w = if !snap.doc.nodes.is_empty() { snap.doc.nodes[0].w_pt } else { 680.0 }
+    let base_h = if !snap.doc.nodes.is_empty() { snap.doc.nodes[0].h_pt } else { 440.0 }
+    v.col("export_root", ui.Box { w: .Fixed { pt: base_w }, h: .Fixed { pt: base_h }, style: st }) { mut v =>
+        if !snap.doc.nodes.is_empty() {
+            draw_clean_node(snap.doc, 0u64, mut v)
+        }
+    }
+}
+
+// ---- Offscreen GPU Raster Capture -> pkg/image (PNG / WebP / JPG / BMP) ----
+priv fn render_artboard_rgba(doc: BigmaDoc, scale_u8: u8) -> Option<image.Image> needs { ui.WindowHost } {
+    let sc: f32 = if scale_u8 >= 2u8 { 2.0 } else { 1.0 }
+    let base_w = if !doc.nodes.is_empty() { std.num.clamp<f32>(doc.nodes[0].w_pt, 64.0, 2048.0) } else { 680.0 }
+    let base_h = if !doc.nodes.is_empty() { std.num.clamp<f32>(doc.nodes[0].h_pt, 64.0, 2048.0) } else { 440.0 }
+    let out_w = base_w * sc
+    let out_h = base_h * sc
+
+    let sh = ui.Window.open(out_w, out_h, "Bigma Raster Export", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless {})
+    if !sh.is_open() {
+        return .None
+    }
+    defer sh.close()
+
+    let snap = CleanExportSnap { doc: doc.clone(), scale: sc }
+    let scene = ui.Scene.open<u64>(256u64, out_w, out_h)
+    let kind = scene.step_host_with(snap, mut sh, draw_export_surface)
+    let _ = sh.present_offscreen(mut scene, kind, false)
+    // Run a second warm pass so all measured DirectWrite text runs settle to exact widths
+    scene.invalidate()
+    let kind2 = scene.step_host_with(snap, mut sh, draw_export_surface)
+    let _ = sh.present_offscreen(mut scene, kind2, false)
+
+    let sz = sh.pixel_size()
+    if sz.is_empty() {
+        return .None
+    }
+    let total = sz.byte_len()
+    let bgra: buf<u8> = std.buf.filled<u8>(total, 0u8)
+    let got = {
+        let dst: [u8] = std.buf.slice_u8_mut(mut bgra, 0u64, total)
+        sh.read_pixels(mut dst)
+    }
+    if got != total || total < 4u64 {
+        return .None
+    }
+
+    let px_count = total / 4u64
+    let rgba = Vec.with_capacity<u8>(total)
+    for i in 0..px_count {
+        let off = i * 4u64
+        let b = bgra.get(off)
+        let g = bgra.get(off + 1u64)
+        let r = bgra.get(off + 2u64)
+        let a = bgra.get(off + 3u64)
+        rgba.push(r)
+        rgba.push(g)
+        rgba.push(b)
+        rgba.push(if a == 0u8 { 255u8 } else { a })
+    }
+    .Some(image.Image {
+        w: sz.w
+        h: sz.h
+        pixels: move rgba
+    })
+}
+
+priv fn export_raster_file(
+    doc: BigmaDoc,
+    fmt: ExportFormat,
+    scale_u8: u8,
+    target_path: str,
+) -> Result<str, str> needs { ui.WindowHost, std.sys.Fs } {
+    let ext = export_format_ext(fmt)
+    let final_path = ensure_extension(target_path, ext)
+    let .Some(img) = render_artboard_rgba(doc, scale_u8) else {
+        return .Err("GPU offscreen renderer unavailable for raster export")
+    }
+    let pw = img.w
+    let ph = img.h
+    let encoded_opt: Option<Vec<u8>> = match fmt {
+        .Png => try { .Some(image.png_encode(img)?) } catch { _ => .None }
+        .Webp => try { .Some(image.webp_encode(img)?) } catch { _ => .None }
+        .Jpg => try { .Some(image.jpeg_encode(img, 95u32)?) } catch { _ => .None }
+        .Bmp => try { .Some(image.bmp_encode(img)?) } catch { _ => .None }
+        _ => .None
+    }
+    let .Some(bytes) = move encoded_opt else {
+        return .Err("Failed to encode $ext raster bytes")
+    }
+    let n_kb = (bytes.len() + 512u64) / 1024u64
+    let wrote = try {
+        std.sys.Fs.write(final_path.clone(), bytes)?
+        true
+    } catch {
+        _ => false
+    }
+    if wrote {
+        .Ok("Exported ${pw}x${ph} ${ext} (${n_kb} KB) -> $final_path")
+    } else {
+        .Err("Failed to write $final_path")
+    }
+}
+
+// ---- Scalable Vector SVG Export ----
+priv fn xml_escape(s: str) -> str {
+    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+}
+
+priv fn build_node_id_path(doc: BigmaDoc, id: u64) -> ui.Id {
+    let chain: Vec<u64> = []
+    let cur = id
+    for _step in 0..32u64 {
+        if cur == 0u64 {
+            break
+        }
+        chain.push(cur)
+        let .Some(ix) = find_node_index(doc, cur) else { break }
+        cur = doc.nodes[ix].parent_id
+    }
+    let key = ui.key("export_root")
+    let k = chain.len()
+    while k > 0u64 {
+        k -= 1u64
+        key = key.child("n_${chain[k]}")
+    }
+    key
+}
+
+pub fn generate_svg_string(doc: BigmaDoc) -> str {
+    let base_w = if !doc.nodes.is_empty() { std.num.clamp<f32>(doc.nodes[0].w_pt, 64.0, 2048.0) } else { 680.0 }
+    let base_h = if !doc.nodes.is_empty() { std.num.clamp<f32>(doc.nodes[0].h_pt, 64.0, 2048.0) } else { 440.0 }
+
+    let snap = CleanExportSnap { doc: doc.clone(), scale: 1.0 }
+    let scene = ui.Scene.open<u64>(256u64, base_w, base_h)
+    let fake = ui.FakeShell {}
+    let _ = scene.step_with(snap, mut fake, ui.OutlineText { advance: 7.4 }, draw_export_surface)
+
+    let svg: str = ""
+    svg.push("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"${fmt_f32_1(base_w)}\" height=\"${fmt_f32_1(base_h)}\" viewBox=\"0 0 ${fmt_f32_1(base_w)} ${fmt_f32_1(base_h)}\">\n")
+    svg.push("  <title>${xml_escape(doc.window_title)}</title>\n")
+
+    for i in 0..doc.nodes.len() {
+        let n = doc.nodes[i].clone()
+        if n.visible {
+            let id_path = build_node_id_path(doc, n.id)
+            if scene.rect_of(id_path) is .Some(r) {
+                let has_bg = !n.bg_hex.trim().is_empty() && n.bg_hex != "none" && n.bg_hex != "transparent"
+                let has_bd = n.border_w > 0.0 && !n.border_hex.trim().is_empty() && n.border_hex != "none"
+                if has_bg || has_bd || (n.kind is .Button) {
+                    let fill_attr = if has_bg {
+                        n.bg_hex.clone()
+                    } else if n.kind is .Button {
+                        "#DC1F3A"
+                    } else {
+                        "none"
+                    }
+                    let stroke_attr = if has_bd {
+                        " stroke=\"${xml_escape(n.border_hex)}\" stroke-width=\"${fmt_f32_1(n.border_w)}\""
+                    } else {
+                        ""
+                    }
+                    svg.push("  <rect x=\"${fmt_f32_1(r.x)}\" y=\"${fmt_f32_1(r.y)}\" width=\"${fmt_f32_1(r.w)}\" height=\"${fmt_f32_1(r.h)}\" rx=\"${fmt_f32_1(n.radius)}\" fill=\"${xml_escape(fill_attr)}\"$stroke_attr/>\n")
+                }
+
+                if !(node_is_container(n.kind)) && !(n.kind is .Divider) && !n.text.is_empty() {
+                    let ink = if n.text_hex.trim().is_empty() || n.text_hex == "none" { "#EFEDE7" } else { n.text_hex.clone() }
+                    let fam = if n.font_weight == 4u8 {
+                        "IBM Plex Mono, Consolas, monospace"
+                    } else {
+                        "Inter, Segoe UI, system-ui, sans-serif"
+                    }
+                    let fwt = if n.font_weight == 3u8 {
+                        "700"
+                    } else if n.font_weight == 2u8 || n.font_weight == 1u8 {
+                        "600"
+                    } else {
+                        "400"
+                    }
+                    let tx = if n.kind is .Button || n.kind is .Badge {
+                        r.x + r.w * 0.5
+                    } else {
+                        r.x + n.pad
+                    }
+                    let anchor = if n.kind is .Button || n.kind is .Badge {
+                        " text-anchor=\"middle\""
+                    } else {
+                        ""
+                    }
+                    let ty = r.y + r.h * 0.5 + n.font_pt * 0.35
+                    svg.push("  <text x=\"${fmt_f32_1(tx)}\" y=\"${fmt_f32_1(ty)}\" fill=\"${xml_escape(ink)}\" font-family=\"$fam\" font-size=\"${fmt_f32_1(n.font_pt)}\" font-weight=\"$fwt\"$anchor>${xml_escape(n.text)}</text>\n")
+                }
+            }
+        }
+    }
+    svg.push("</svg>\n")
+    svg
+}
+
+// ---- Web Bundle Export (Interactive HTML5 + WebAssembly `.web.blood` + optional `.wasm`) ----
+priv fn emit_html_node(doc: BigmaDoc, idx: u64, mut html: str) {
+    let n = doc.nodes[idx].clone()
+    if !n.visible {
+        return
+    }
+    let w_css = match n.w_mode {
+        .Fill => "flex:1 1 auto;width:100%;"
+        .Hug => "width:fit-content;"
+        .Fixed => "width:${fmt_f32_1(n.w_pt)}px;flex:none;"
+    }
+    let h_css = match n.h_mode {
+        .Fill => "flex:1 1 auto;"
+        .Hug => "height:fit-content;"
+        .Fixed => "height:${fmt_f32_1(n.h_pt)}px;"
+    }
+    let bg_css = if n.bg_hex.is_empty() || n.bg_hex == "none" { "" } else { "background:${xml_escape(n.bg_hex)};" }
+    let bd_css = if n.border_w > 0.0 && n.border_hex != "none" {
+        "border:${fmt_f32_1(n.border_w)}px solid ${xml_escape(n.border_hex)};"
+    } else {
+        ""
+    }
+    let rad_css = if n.radius > 0.0 { "border-radius:${fmt_f32_1(n.radius)}px;" } else { "" }
+    let pad_css = if n.pad > 0.0 { "padding:${fmt_f32_1(n.pad)}px;" } else { "" }
+    let font_fam = if n.font_weight == 4u8 { "'IBM Plex Mono',Consolas,monospace" } else { "Inter,'Segoe UI',system-ui,sans-serif" }
+    let font_wt = if n.font_weight == 3u8 { "700" } else if n.font_weight >= 1u8 && n.font_weight <= 2u8 { "600" } else { "400" }
+    let ink_css = if n.text_hex.is_empty() || n.text_hex == "none" { "#efede7" } else { n.text_hex.clone() }
+
+    if node_is_container(n.kind) {
+        let dir = if n.kind is .Row { "row" } else { "column" }
+        let align_css = match n.align_mode {
+            1u8 => "align-items:center;"
+            2u8 => "align-items:flex-end;"
+            _ => "align-items:stretch;"
+        }
+        let just_css = match n.justify_mode {
+            1u8 => "justify-content:center;"
+            2u8 => "justify-content:flex-end;"
+            3u8 => "justify-content:space-between;"
+            _ => "justify-content:flex-start;"
+        }
+        let root_dim = if n.id == 1u64 {
+            "width:${fmt_f32_1(n.w_pt)}px;min-height:${fmt_f32_1(n.h_pt)}px;"
+        } else {
+            "$w_css$h_css"
+        }
+        html.push("<div style=\"display:flex;flex-direction:$dir;gap:${fmt_f32_1(n.gap)}px;$align_css$just_css$root_dim$pad_css$rad_css$bg_css$bd_css box-sizing:border-box;\">\n")
+        for i in 0..doc.nodes.len() {
+            if doc.nodes[i].parent_id == n.id {
+                emit_html_node(doc, i, mut html)
+            }
+        }
+        html.push("</div>\n")
+        return
+    }
+
+    match n.kind {
+        .Text | .Badge => {
+            html.push("<div style=\"$w_css$h_css$pad_css$rad_css$bg_css$bd_css color:${xml_escape(ink_css)};font-family:$font_fam;font-size:${fmt_f32_1(n.font_pt)}px;font-weight:$font_wt;display:flex;align-items:center;box-sizing:border-box;\">${xml_escape(n.text)}</div>\n")
+        }
+        .Button => {
+            let route_info = if n.route_idx >= 0 && n.route_idx.to_u64() < doc.routes.len() {
+                let rt = doc.routes[n.route_idx.to_u64()].clone()
+                "${rt.method} ${rt.path} -> ${rt.fn_name}()"
+            } else {
+                "Msg.${n.action_msg}"
+            }
+            let btn_bg = if bg_css.is_empty() { "background:#dc1f3a;" } else { bg_css }
+            html.push("<button onclick=\"bigmaDispatch('${xml_escape(route_info)}')\" style=\"$w_css$h_css$pad_css$rad_css$btn_bg$bd_css color:${xml_escape(ink_css)};font-family:$font_fam;font-size:${fmt_f32_1(n.font_pt)}px;font-weight:$font_wt;cursor:pointer;border:none;\">${xml_escape(n.text)}</button>\n")
+        }
+        .Field => {
+            html.push("<input placeholder=\"${xml_escape(n.text)}\" value=\"${xml_escape(n.text)}\" style=\"$w_css$h_css$pad_css$rad_css$bg_css$bd_css color:${xml_escape(ink_css)};font-family:$font_fam;font-size:${fmt_f32_1(n.font_pt)}px;box-sizing:border-box;outline:none;\"/>\n")
+        }
+        .Divider => {
+            html.push("<div style=\"width:100%;height:1px;background:#343230;\"></div>\n")
+        }
+        _ => {}
+    }
+}
+
+pub fn generate_web_bundle_html(doc: BigmaDoc, wasm_filename: str) -> str {
+    let html: str = ""
+    html.push("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\"/>\n")
+    html.push("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/>\n")
+    html.push("<title>${xml_escape(doc.window_title)} — Built with Bigma &amp; Blood WebAssembly</title>\n")
+    html.push("<style>\n")
+    html.push(":root{--bs-ground:#0a0a0a;--bs-red:#dc1f3a;--bs-panel:#131211;--bs-border:#343230;--bs-stone:#a8a195;--bs-gold:#d1bc8c;}\n")
+    html.push("*{box-sizing:border-box;}body{margin:0;min-height:100vh;background:var(--bs-ground);color:#efede7;font-family:'IBM Plex Mono',Consolas,monospace;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:32px;gap:18px;}\n")
+    html.push(".bigma-bar{display:flex;align-items:center;justify-content:space-between;width:680px;max-width:100%;padding:8px 14px;background:var(--bs-panel);border:1px solid var(--bs-border);font-size:12px;color:var(--bs-stone);}\n")
+    html.push(".bigma-pill{color:#fff;background:var(--bs-red);padding:2px 8px;font-weight:700;font-size:11px;}\n")
+    html.push("#bigma-log{width:680px;max-width:100%;padding:10px 14px;background:#0f0e0d;border:1px solid var(--bs-border);color:var(--bs-gold);font-size:12px;}\n")
+    html.push("</style>\n</head>\n<body>\n")
+    html.push("<div class=\"bigma-bar\"><span>${xml_escape(doc.file_name)} &middot; ui.web + http.Api + bsqlite</span><span class=\"bigma-pill\" id=\"wasm-state\">WASM + HTML LIVE</span></div>\n")
+    if !doc.nodes.is_empty() {
+        emit_html_node(doc, 0u64, mut html)
+    }
+    html.push("<div id=\"bigma-log\">Ready &middot; Click any bound button to dispatch @derive(http.Api) loopback call.</div>\n")
+    html.push("<script>\n")
+    html.push("let calls = 0;\n")
+    html.push("function bigmaDispatch(route){ calls++; document.getElementById('bigma-log').textContent = '[' + calls + '] Loopback ' + route + ' -> 200 OK (bsqlite committed)'; }\n")
+    html.push("fetch('${xml_escape(wasm_filename)}').then(r => r.ok ? WebAssembly.instantiateStreaming(r, {wasi_snapshot_preview1:{proc_exit:()=>{},fd_write:()=>0,fd_close:()=>0,fd_seek:()=>0,environ_sizes_get:()=>0,environ_get:()=>0}}) : null).then(m => { if(m) document.getElementById('wasm-state').textContent = 'BLOOD WASM LOADED'; }).catch(()=>{});\n")
+    html.push("</script>\n</body>\n</html>\n")
+    html
+}
+
+priv fn fs_exists_safe(p: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(p)? } catch { _ => false }
+}
+
+priv fn locate_blood_toolchain() -> Option<(str, str)> needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var("BLOOD_EXE") is .Some(be) {
+        if std.sys.Env.var("BLOOD_REPO") is .Some(br) {
+            if fs_exists_safe(be.clone()) && fs_exists_safe(br.clone()) {
+                return .Some((be, br))
+            }
+        }
+    }
+    if fs_exists_safe("../toolchain/bin/blood.exe") && fs_exists_safe("workspace.blood") {
+        return .Some(("../toolchain/bin/blood.exe", "."))
+    }
+    .None
+}
+
+/// Executes any of Bigma's 8 export targets and returns a status message (`Ok` or `Err`).
+pub fn perform_export(
+    doc: BigmaDoc,
+    fmt: ExportFormat,
+    raster_scale: u8,
+    target_path: str,
+) -> Result<str, str> needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process } {
+    match fmt {
+        .BloodSource => {
+            let final_path = ensure_extension(target_path, "blood")
+            let code = export_blood(doc)
+            let ok = try {
+                std.sys.write_text(final_path.clone(), code)?
+                true
+            } catch {
+                _ => false
+            }
+            if ok {
+                .Ok("Exported full-stack .blood -> $final_path")
+            } else {
+                .Err("Failed to write $final_path")
+            }
+        }
+
+        .Png | .Webp | .Jpg | .Bmp => {
+            export_raster_file(doc, fmt, raster_scale, target_path)
+        }
+
+        .Svg => {
+            let final_path = ensure_extension(target_path, "svg")
+            let svg = generate_svg_string(doc)
+            let ok = try {
+                std.sys.write_text(final_path.clone(), svg)?
+                true
+            } catch {
+                _ => false
+            }
+            if ok {
+                .Ok("Exported scalable vector SVG -> $final_path")
+            } else {
+                .Err("Failed to write $final_path")
+            }
+        }
+
+        .WebWasm => {
+            let html_path = ensure_extension(target_path, "html")
+            let blood_web_path = sibling_with_ext(html_path, "web.blood")
+            let wasm_path = sibling_with_ext(html_path, "wasm")
+            let wasm_base = basename_of(wasm_path)
+
+            let html = generate_web_bundle_html(doc, wasm_base)
+            let blood_src = export_blood(doc)
+            let ok_files = try {
+                std.sys.write_text(html_path.clone(), html)?
+                std.sys.write_text(blood_web_path.clone(), blood_src)?
+                true
+            } catch {
+                _ => false
+            }
+            if !ok_files {
+                return .Err("Failed to write Web bundle to $html_path")
+            }
+
+            // Web bundle (.html + .web.blood) is complete and zero-dependency; if a prebuilt .wasm exists beside it, the HTML loader streams it automatically.
+            .Ok("Exported Web bundle (.html + .web.blood) -> $html_path")
+        }
+
+        .NativeExe => {
+            let exe_path = ensure_extension(target_path, "exe")
+            let companion_blood = sibling_with_ext(exe_path, "blood")
+            let _ = try {
+                std.sys.write_text(companion_blood.clone(), export_blood(doc))?
+                true
+            } catch {
+                _ => false
+            }
+
+            let .Some((blood_bin, repo_dir)) = locate_blood_toolchain() else {
+                return .Err("Saved $companion_blood (set BLOOD_EXE & BLOOD_REPO to compile .exe)")
+            }
+
+            let stage_dir = "$repo_dir/apps/bigma_exe_stage"
+            let pkg_manifest = """
+Package {
+    name: "bigma_exe_stage"
+    src: "."
+    entry: "bigma_exe_stage.main"
+    deps: [
+        Dep { name: "ui", allow_ffi: true }
+    ]
+    ffi: Ffi {
+        windows: Link {
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
+        }
+    }
+}
+"""
+            let ui_code = export_standalone_ui_blood(doc, "bigma_exe_stage")
+            let staged = try {
+                std.sys.Fs.make_dir_all(stage_dir.clone())?
+                std.sys.write_text("$stage_dir/package.blood", pkg_manifest)?
+                std.sys.write_text("$stage_dir/main.blood", ui_code)?
+                true
+            } catch {
+                _ => false
+            }
+            if !staged {
+                return .Err("Could not stage build files in $stage_dir")
+            }
+
+            let cmd = std.sys.command(blood_bin)
+            std.sys.in_dir(mut cmd, repo_dir)
+            cmd.stdout = std.sys.Stream.Null
+            cmd.stderr = std.sys.Stream.Null
+            cmd.timeout_ns = 120_000_000_000u64
+            std.sys.arg(mut cmd, "build")
+            std.sys.arg(mut cmd, "--dev")
+            std.sys.arg(mut cmd, "bigma_exe_stage.main")
+            std.sys.arg(mut cmd, "-o")
+            std.sys.arg(mut cmd, exe_path.clone())
+
+            let built = try {
+                let _ = std.sys.Process.run(cmd)?
+                true
+            } catch {
+                _ => false
+            }
+            if built {
+                .Ok("Built standalone native GPU .exe + .blood -> $exe_path")
+            } else {
+                .Err("blood build failed while compiling $exe_path (saved $companion_blood)")
+            }
+        }
+    }
+}

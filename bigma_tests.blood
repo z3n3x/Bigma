@@ -1,0 +1,62 @@
+/// Unit & headless UI tests for Bigma round-trip `.blood` serialization, universal `.blood` import,
+/// multi-format SVG & WebAssembly/HTML export, and `blood-lang.org` crimson Figma UI layout.
+namespace bigma
+
+test "lossless round-trip export and import of full-stack .blood document" {
+    let doc = default_showcase_doc()
+    let src = export_blood(doc)
+    assert src.contains("@derive(std.Json, sql.Row")
+    assert src.contains("@derive(http.Api)")
+    assert src.contains("#DC1F3A")
+
+    let re = import_blood("samples/order_desk.blood", src)
+    assert re.file_name == "order_desk.blood"
+    assert re.nodes.len() == doc.nodes.len()
+    assert re.routes.len() == doc.routes.len()
+    assert re.db_fields.len() == doc.db_fields.len()
+}
+
+test "heuristic importer builds Figma layer tree from arbitrary .blood source" {
+    let sample = """
+namespace demo_checklist
+pub struct Item { pub id: i64, pub done: bool }
+pub fn draw( mut v: ui.View<u64> ) {
+    v.col("card", ui.Box {}) { mut v =>
+        v.text("heading", "Release Checklist", ui.StyleId.none())
+        v.button("ship", "Publish Release", 1u64)
+    }
+}
+"""
+    let imported = import_blood("checklist.blood", sample)
+    assert imported.app_ns == "demo_checklist"
+    assert imported.nodes.len() >= 4u64
+}
+
+test "SVG and WebAssembly HTML bundle generators emit valid artboard documents" {
+    let doc = default_showcase_doc()
+    let svg = generate_svg_string(doc)
+    assert svg.starts_with("<svg ")
+    assert svg.contains("Blood Dispatch Desk")
+    assert svg.contains("#DC1F3A")
+
+    let html = generate_web_bundle_html(doc, "order_desk.wasm")
+    assert html.contains("<!doctype html>")
+    assert html.contains("WebAssembly.instantiateStreaming")
+    assert html.contains("--bs-red:#dc1f3a")
+}
+
+test "Figma editor draws cleanly with top-right crimson Export button and opens Export modal" {
+    let s = initial_state()
+    let w = ui.Scene.open<Msg>(640u64, 1440.0, 880.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_editor)
+    let export_id = ui.key("bigma_root").child("bigma_chrome").child("topbar").child("right_actions").child("export_btn")
+    let .Some(r) = w.rect_of(export_id) else {
+        assert false
+        return
+    }
+    assert r.x > 1300.0 && r.y < 40.0 && r.w >= 75.0
+
+    w.input_with(mut s, .Activate { id: export_id }, draw_editor, update_editor)
+    assert s.export_modal_open
+}

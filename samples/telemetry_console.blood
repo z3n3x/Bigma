@@ -1,0 +1,35 @@
+/// Sample Bigma Full-Stack `.blood` Project — Edge Metrics & Incident Console.
+/// Drag and drop this file from Explorer onto Bigma (or click Open .blood) to edit!
+// @bigma:meta|edge_metrics|Blood Edge Incident Console|Incident|incidents|IncidentsApi
+// @bigma:db|id|i64|INTEGER PRIMARY KEY
+// @bigma:db|service_tag|str|TEXT NOT NULL
+// @bigma:db|p99_us|i64|INTEGER NOT NULL
+// @bigma:db|resolved|bool|INTEGER DEFAULT 0
+// @bigma:route|GET|/incidents|list_incidents|Vec<Incident>|SELECT * FROM incidents ORDER BY id DESC
+// @bigma:route|POST|/incidents|report_incident|Incident|INSERT INTO incidents(service_tag, p99_us) VALUES(?, ?)
+// @bigma:node|1|0|frame|Desktop — Edge Console|fixed|680.0|fixed|440.0|14.0|20.0|6.0|1.0|#0C0C0C|#343230|#EFEDE7|13.0|0|0|0|||-1|1
+// @bigma:node|2|1|row|Console Top Bar|fill|0.0|hug|0.0|10.0|0.0|0.0|0.0|none|none|#EFEDE7|13.0|1|1|3|||-1|1
+// @bigma:node|3|2|text|Console Title|hug|0.0|hug|0.0|0.0|0.0|0.0|0.0|none|none|#FFFFFF|18.0|3|0|0|Blood Edge Telemetry||-1|1
+// @bigma:node|4|2|badge|SLA Pill|hug|0.0|fixed|24.0|0.0|8.0|3.0|1.0|#2A1115|#DC1F3A|#FF4258|11.0|4|0|0|P99 140 us  ·  ZERO-GC||-1|1
+// @bigma:node|5|1|row|Cluster Cards|fill|0.0|hug|0.0|12.0|0.0|0.0|0.0|none|none|#EFEDE7|13.0|0|0|0|||-1|1
+// @bigma:node|6|5|card|EU-West Node|fill|0.0|hug|0.0|4.0|12.0|4.0|1.0|#131211|#343230|#EFEDE7|13.0|0|0|0|||-1|1
+// @bigma:node|7|6|text|EU Label|hug|0.0|hug|0.0|0.0|0.0|0.0|0.0|none|none|#A8A195|10.5|4|0|0|EU-WEST WORKER||-1|1
+// @bigma:node|8|6|text|EU Metric|hug|0.0|hug|0.0|0.0|0.0|0.0|0.0|none|none|#D1BC8C|22.0|3|0|0|98,420 req/s||-1|1
+// @bigma:node|9|5|card|US-East Node|fill|0.0|hug|0.0|4.0|12.0|4.0|1.0|#131211|#343230|#EFEDE7|13.0|0|0|0|||-1|1
+// @bigma:node|10|9|text|US Label|hug|0.0|hug|0.0|0.0|0.0|0.0|0.0|none|none|#A8A195|10.5|4|0|0|US-EAST WORKER||-1|1
+// @bigma:node|11|9|text|US Metric|hug|0.0|hug|0.0|0.0|0.0|0.0|0.0|none|none|#FFFFFF|22.0|3|0|0|112,090 req/s||-1|1
+// @bigma:node|12|1|card|Trigger Alert Card|fill|0.0|fill|0.0|10.0|14.0|4.0|1.0|#131211|#343230|#EFEDE7|13.0|0|0|0|||-1|1
+// @bigma:node|13|12|text|Alert Caption|hug|0.0|hug|0.0|0.0|0.0|0.0|0.0|none|none|#A8A195|11.0|4|0|0|RECORD INCIDENT INTO BSQLITE  ·  POST /incidents||-1|1
+// @bigma:node|14|12|row|Alert Controls|fill|0.0|hug|0.0|10.0|0.0|0.0|0.0|none|none|#EFEDE7|13.0|0|1|0|||-1|1
+// @bigma:node|15|14|field|Service Input|fill|260.0|fixed|34.0|0.0|10.0|3.0|1.0|#0A0A0A|#343230|#EFEDE7|12.5|4|0|0|auth-gateway: spike 410 us||-1|1
+// @bigma:node|16|14|button|Log Incident Btn|fixed|154.0|fixed|34.0|0.0|12.0|3.0|0.0|#DC1F3A|#FF4258|#FFFFFF|12.5|2|0|0|Report Incident|ReportIncident|1|1
+
+namespace edge_metrics
+
+@derive(std.Json, sql.Row, Eq, Show)
+pub struct Incident {
+    pub id: i64
+    pub service_tag: str
+    pub p99_us: i64
+    pub resolved: bool
+}

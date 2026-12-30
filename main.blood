@@ -1,0 +1,897 @@
+/// Entry point, pure sans-I/O reducer (`update_editor`), native Explorer Open/Save dialogs (`ui.desktop`),
+/// Win32 drag-and-drop bridge, and multi-target export runner for Bigma.
+namespace bigma
+
+priv extern service BigmaDropSys {
+    @target(os: "windows")
+    fn install_drop(host: u64) -> u32 = "bigma_win_install_drop"
+
+    @target(os: "windows")
+    fn take_drop(mut out: [u8]) -> u64 = "bigma_win_take_drop"
+}
+
+pub service DropBridge {
+    fn install(host: u64) -> bool
+    fn poll_path() -> Option<str>
+}
+
+pub layer DropBridge.Live: DropBridge needs { BigmaDropSys } {
+    fn install(host: u64) -> bool {
+        if !(std.os.target() is .Windows) {
+            return false
+        }
+        BigmaDropSys.install_drop(host) == 1u32
+    }
+
+    fn poll_path() -> Option<str> {
+        if !(std.os.target() is .Windows) {
+            return .None
+        }
+        let raw = Vec.filled<u8>(8192u64, 0u8)
+        let n = BigmaDropSys.take_drop(mut raw.items.slice_mut(0u64, 8192u64))
+        if n == 0u64 || n > 8192u64 {
+            return .None
+        }
+        let slice = raw.slice(0u64, n)
+        let s = std.text.from_utf8(slice) catch { _ => return .None }
+        .Some(s)
+    }
+}
+
+priv fn make_agent_dllm_preset() -> BigmaDoc {
+    let nodes: Vec<Node> = []
+    nodes.push(make_node(
+        1u64, 0u64, "Desktop — Diffusion LLM Monitor", .Frame,
+        .Fixed, 680.0, .Fixed, 440.0,
+        12.0, 18.0, 4.0, 1.0,
+        "#0A0A0A", "#343230", "#EFEDE7",
+        13.0, 0u8, "", "", -1,
+    ))
+
+    let bar = make_node(
+        2u64, 1u64, "Pipeline Header", .Row,
+        .Fill, 0.0, .Hug, 0.0,
+        10.0, 0.0, 0.0, 0.0,
+        "none", "none", "#EFEDE7",
+        13.0, 1u8, "", "", -1,
+    )
+    bar.align_mode = 1u8
+    bar.justify_mode = 3u8
+    nodes.push(move bar)
+
+    nodes.push(make_node(
+        3u64, 2u64, "Monitor Heading", .Text,
+        .Hug, 0.0, .Hug, 0.0,
+        0.0, 0.0, 0.0, 0.0,
+        "none", "none", "#FFFFFF",
+        17.0, 3u8, "Agent dLLM  ·  Parallel Token Denoising", "", -1,
+    ))
+    nodes.push(make_node(
+        4u64, 2u64, "Speedup Badge", .Badge,
+        .Hug, 0.0, .Fixed, 24.0,
+        0.0, 8.0, 2.0, 1.0,
+        "#201B13", "#5C4F35", "#D1BC8C",
+        11.0, 4u8, "[STEP 08/16]  x6.4 FASTER  VALID", "", -1,
+    ))
+
+    let split = make_node(
+        5u64, 1u64, "Split Comparison", .Row,
+        .Fill, 0.0, .Fill, 0.0,
+        12.0, 0.0, 0.0, 0.0,
+        "none", "none", "#EFEDE7",
+        12.5, 0u8, "", "", -1,
+    )
+    nodes.push(move split)
+
+    nodes.push(make_node(
+        6u64, 5u64, "dLLM Token Grid", .Card,
+        .Fill, 0.0, .Fill, 0.0,
+        8.0, 12.0, 3.0, 1.0,
+        "#131211", "#DC1F3A", "#EFEDE7",
+        12.5, 0u8, "", "", -1,
+    ))
+    nodes.push(make_node(
+        7u64, 6u64, "dLLM Caption", .Text,
+        .Hug, 0.0, .Hug, 0.0,
+        0.0, 0.0, 0.0, 0.0,
+        "none", "none", "#FF4258",
+        11.5, 4u8, "dLLM  ·  418 tok/s  ·  LOCKED JSON", "", -1,
+    ))
+    nodes.push(make_node(
+        8u64, 6u64, "JSON Tool Payload", .Text,
+        .Fill, 0.0, .Hug, 0.0,
+        0.0, 0.0, 0.0, 0.0,
+        "none", "none", "#D1BC8C",
+        12.0, 4u8, "{ \"tool\": \"dispatch_shipment\", \"depot\": 777, \"kg\": 1200 }", "", -1,
+    ))
+
+    nodes.push(make_node(
+        9u64, 5u64, "AR Baseline Pane", .Card,
+        .Fill, 0.0, .Fill, 0.0,
+        8.0, 12.0, 3.0, 1.0,
+        "#131211", "#343230", "#A8A195",
+        12.5, 0u8, "", "", -1,
+    ))
+    nodes.push(make_node(
+        10u64, 9u64, "AR Caption", .Text,
+        .Hug, 0.0, .Hug, 0.0,
+        0.0, 0.0, 0.0, 0.0,
+        "none", "none", "#A8A195",
+        11.5, 4u8, "Autoregressive  ·  65 tok/s  ·  STREAMING", "", -1,
+    ))
+    nodes.push(make_node(
+        11u64, 9u64, "AR Partial Stream", .Text,
+        .Fill, 0.0, .Hug, 0.0,
+        0.0, 0.0, 0.0, 0.0,
+        "none", "none", "#707070",
+        12.0, 4u8, "{ \"tool\": \"dispatch_...", "", -1,
+    ))
+
+    let ctl = make_node(
+        12u64, 1u64, "Prompt & Inference Bar", .Row,
+        .Fill, 0.0, .Hug, 0.0,
+        10.0, 0.0, 0.0, 0.0,
+        "none", "none", "#EFEDE7",
+        12.5, 0u8, "", "", -1,
+    )
+    ctl.align_mode = 1u8
+    nodes.push(move ctl)
+
+    nodes.push(make_node(
+        13u64, 12u64, "Prompt Field", .Field,
+        .Fill, 320.0, .Fixed, 34.0,
+        0.0, 10.0, 3.0, 1.0,
+        "#0C0C0C", "#343230", "#EFEDE7",
+        12.5, 4u8, "Dispatch 1200 kg to Depot #777", "", -1,
+    ))
+    nodes.push(make_node(
+        14u64, 12u64, "Run Denoise Btn", .Button,
+        .Fixed, 154.0, .Fixed, 34.0,
+        0.0, 10.0, 3.0, 0.0,
+        "#DC1F3A", "#FF4258", "#FFFFFF",
+        12.0, 3u8, "Stream SSE Step", "StreamDenoise", 0,
+    ))
+
+    BigmaDoc {
+        file_name: "dllm_monitor.blood"
+        file_path: ""
+        app_ns: "dllm_monitor"
+        window_title: "Agent dLLM Denoising Monitor"
+        model_name: "TraceRun"
+        table_name: "trace_runs"
+        service_name: "Inference"
+        next_id: 15u64
+        nodes: move nodes
+        db_fields: [
+            DbField { name: "run_id", ty: "str", sql_type: "TEXT PRIMARY KEY" },
+            DbField { name: "prompt", ty: "str", sql_type: "TEXT NOT NULL" },
+            DbField { name: "steps", ty: "i64", sql_type: "INTEGER NOT NULL" },
+            DbField { name: "tps", ty: "i64", sql_type: "INTEGER NOT NULL" },
+        ]
+        routes: [
+            ApiRoute {
+                method: "POST"
+                path: "/denoise/stream"
+                fn_name: "run_denoise"
+                ret_ty: "TraceRun"
+                summary: "Stream parallel dLLM denoising trace"
+            },
+            ApiRoute {
+                method: "GET"
+                path: "/traces"
+                fn_name: "list_traces"
+                ret_ty: "Vec<TraceRun>"
+                summary: "SELECT * FROM trace_runs ORDER BY tps DESC"
+            },
+        ]
+        raw_imported_source: ""
+    }
+}
+
+priv fn parent_for_insert(doc: BigmaDoc, selected_id: u64) -> u64 {
+    let .Some(ix) = find_node_index(doc, selected_id) else { return 1u64 }
+    if node_is_container(doc.nodes[ix].kind) {
+        doc.nodes[ix].id
+    } else if doc.nodes[ix].parent_id != 0u64 {
+        doc.nodes[ix].parent_id
+    } else {
+        1u64
+    }
+}
+
+priv fn subtree_contains(doc: BigmaDoc, root_id: u64, candidate_id: u64) -> bool {
+    let cur = candidate_id
+    for _step in 0..32u64 {
+        if cur == root_id {
+            return true
+        }
+        if cur == 0u64 {
+            return false
+        }
+        let .Some(ix) = find_node_index(doc, cur) else { return false }
+        cur = doc.nodes[ix].parent_id
+    }
+    false
+}
+
+/// Pure sans-I/O state reducer (testable in headless `ui.Scene` without host capabilities).
+/// Host dialogs and multi-target exports are queued on `s.pending_io` and executed by the window loop.
+pub fn update_editor(
+    mut s: AppState,
+    move msg: Msg,
+    move cmds: ui.Cmds<Msg>,
+) -> ui.Cmds<Msg> {
+    match move msg {
+        .Noop => {}
+        .Quit => cmds.quit()
+        .PollDroppedFile => {}
+
+        .RequestOpenExplorer => {
+            s.pending_io = .OpenExplorer
+        }
+        .ToggleExportModal => {
+            s.export_modal_open = !s.export_modal_open
+        }
+        .CloseExportModal => {
+            s.export_modal_open = false
+        }
+        .SelectExportFormat(fmt) => {
+            s.export_format = fmt
+        }
+        .SetExportScale(sc) => {
+            s.export_scale = sc
+        }
+        .TriggerExportNow => {
+            s.export_modal_open = false
+            s.pending_io = .SaveExport(s.export_format)
+        }
+        .QuickExportFormat(fmt) => {
+            s.export_format = fmt
+            s.export_modal_open = false
+            s.pending_io = .SaveExport(fmt)
+        }
+        .RequestQuickSave => {
+            s.pending_io = .QuickSaveBlood
+        }
+
+        .SetTool(tk) => { s.tool = tk }
+        .SetLeftTab(lt) => { s.left_tab = lt }
+        .SetRightTab(rt) => { s.right_tab = rt }
+
+        .TogglePreview => {
+            s.preview_mode = !s.preview_mode
+            s.toast = if s.preview_mode {
+                "Live Preview ON: click buttons & type inside the artboard to test http.Api + bsqlite"
+            } else {
+                "Design Mode: click any layer on the canvas to inspect & style"
+            }
+            s.toast_ok = true
+        }
+
+        .ZoomDelta(delta) => {
+            let next = s.zoom_pct.to_i64() + delta
+            let clamped = std.num.clamp<i64>(next, 60, 140)
+            s.zoom_pct = clamped.to_u64()
+        }
+        .ZoomReset => { s.zoom_pct = 100u64 }
+
+        .SelectNode(id) => {
+            s.selected_id = id
+            if s.right_tab is .Backend {
+                s.right_tab = .Design
+            }
+        }
+        .ToggleExpand(id) => {
+            if find_node_index(s.doc, id) is .Some(ix) {
+                s.doc.nodes[ix].expanded = !s.doc.nodes[ix].expanded
+            }
+        }
+
+        .AddNodeOfKind(kind) => {
+            let pid = parent_for_insert(s.doc, s.selected_id)
+            let nid = s.doc.next_id
+            s.doc.next_id += 1u64
+            let new_node = match kind {
+                .Card | .Frame | .Col => make_node(
+                    nid, pid, "Card $nid", .Card,
+                    .Fill, 200.0, .Hug, 80.0,
+                    8.0, 12.0, 4.0, 1.0,
+                    "#131211", "#343230", "#EFEDE7",
+                    13.0, 0u8, "", "", -1,
+                )
+                .Row => {
+                    let rn = make_node(
+                        nid, pid, "Row $nid", .Row,
+                        .Fill, 200.0, .Hug, 40.0,
+                        10.0, 4.0, 0.0, 0.0,
+                        "none", "none", "#EFEDE7",
+                        13.0, 0u8, "", "", -1,
+                    )
+                    rn.align_mode = 1u8
+                    rn
+                }
+                .Text => make_node(
+                    nid, pid, "Label $nid", .Text,
+                    .Hug, 120.0, .Hug, 22.0,
+                    0.0, 0.0, 0.0, 0.0,
+                    "none", "none", "#EFEDE7",
+                    14.0, 1u8, "New Blood Text", "", -1,
+                )
+                .Button => make_node(
+                    nid, pid, "Button $nid", .Button,
+                    .Fixed, 140.0, .Fixed, 32.0,
+                    0.0, 12.0, 3.0, 0.0,
+                    "#DC1F3A", "#FF4258", "#FFFFFF",
+                    12.5, 2u8, "Run Action", "Action_$nid", 0,
+                )
+                .Field => make_node(
+                    nid, pid, "Input $nid", .Field,
+                    .Fill, 220.0, .Fixed, 32.0,
+                    0.0, 10.0, 3.0, 1.0,
+                    "#0A0A0A", "#343230", "#EFEDE7",
+                    12.5, 4u8, "Enter value...", "", -1,
+                )
+                .Badge => make_node(
+                    nid, pid, "Badge $nid", .Badge,
+                    .Hug, 90.0, .Fixed, 22.0,
+                    0.0, 8.0, 3.0, 1.0,
+                    "#201B13", "#5C4F35", "#D1BC8C",
+                    11.0, 4u8, "SYNCED", "", -1,
+                )
+                .Divider => make_node(
+                    nid, pid, "Divider $nid", .Divider,
+                    .Fill, 0.0, .Fixed, 1.0,
+                    0.0, 0.0, 0.0, 0.0,
+                    "#343230", "none", "#FFFFFF",
+                    11.0, 0u8, "", "", -1,
+                )
+            }
+            let added_name = new_node.name.clone()
+            s.doc.nodes.push(move new_node)
+            s.selected_id = nid
+            s.tool = .Move
+            s.right_tab = .Design
+            s.dirty = true
+            s.toast = "Added layer '$added_name' -> synced to ${s.doc.file_name}"
+            s.toast_ok = true
+        }
+
+        .DuplicateSelected => {
+            if s.selected_id != 1u64 {
+                if find_node_index(s.doc, s.selected_id) is .Some(ix) {
+                    let copy_n = s.doc.nodes[ix].clone()
+                    let nid = s.doc.next_id
+                    s.doc.next_id += 1u64
+                    copy_n.id = nid
+                    copy_n.name = "${copy_n.name} Copy"
+                    s.doc.nodes.push(move copy_n)
+                    s.selected_id = nid
+                    s.dirty = true
+                    s.toast = "Duplicated layer #$nid"
+                    s.toast_ok = true
+                }
+            }
+        }
+
+        .DeleteSelected => {
+            if s.selected_id > 1u64 {
+                let del_id = s.selected_id
+                let kept: Vec<Node> = []
+                for i in 0..s.doc.nodes.len() {
+                    let cand = s.doc.nodes[i].id
+                    if !subtree_contains(s.doc, del_id, cand) {
+                        kept.push(s.doc.nodes[i].clone())
+                    }
+                }
+                s.doc.nodes = move kept
+                s.selected_id = 1u64
+                s.dirty = true
+                s.toast = "Deleted layer #$del_id"
+                s.toast_ok = true
+            }
+        }
+
+        .MoveSelected(dir) => {
+            if s.selected_id > 1u64 {
+                if find_node_index(s.doc, s.selected_id) is .Some(ix) {
+                    let pid = s.doc.nodes[ix].parent_id
+                    if dir < 0 && ix > 1u64 {
+                        let prev_ix: Option<u64> = .None
+                        for j in 0..ix {
+                            if s.doc.nodes[j].parent_id == pid {
+                                prev_ix = .Some(j)
+                            }
+                        }
+                        if prev_ix is .Some(pj) {
+                            let a = s.doc.nodes[ix].clone()
+                            let b = s.doc.nodes[pj].clone()
+                            s.doc.nodes[ix] = move b
+                            s.doc.nodes[pj] = move a
+                            s.dirty = true
+                        }
+                    } else if dir > 0 {
+                        let next_ix: Option<u64> = .None
+                        for j in (ix + 1u64)..s.doc.nodes.len() {
+                            if next_ix is .None && s.doc.nodes[j].parent_id == pid {
+                                next_ix = .Some(j)
+                            }
+                        }
+                        if next_ix is .Some(nj) {
+                            let a = s.doc.nodes[ix].clone()
+                            let b = s.doc.nodes[nj].clone()
+                            s.doc.nodes[ix] = move b
+                            s.doc.nodes[nj] = move a
+                            s.dirty = true
+                        }
+                    }
+                }
+            }
+        }
+
+        .EditNodeName(val) => {
+            if find_node_index(s.doc, s.selected_id) is .Some(ix) {
+                s.doc.nodes[ix].name = move val
+                s.dirty = true
+            }
+        }
+        .EditNodeText(val) => {
+            if find_node_index(s.doc, s.selected_id) is .Some(ix) {
+                s.doc.nodes[ix].text = move val
+                s.dirty = true
+            }
+        }
+        .EditNodeBgHex(val) => {
+            if find_node_index(s.doc, s.selected_id) is .Some(ix) {
+                s.doc.nodes[ix].bg_hex = move val
+                s.dirty = true
+            }
+        }
+        .EditNodeTextHex(val) => {
+            if find_node_index(s.doc, s.selected_id) is .Some(ix) {
+                s.doc.nodes[ix].text_hex = move val
+                s.dirty = true
+            }
+        }
+        .EditNodeAction(val) => {
+            if find_node_index(s.doc, s.selected_id) is .Some(ix) {
+                s.doc.nodes[ix].action_msg = move val
+                s.dirty = true
+            }
+        }
+        .SetNodeWMode(m) => {
+            if find_node_index(s.doc, s.selected_id) is .Some(ix) {
+                if s.doc.nodes[ix].id != 1u64 {
+                    s.doc.nodes[ix].w_mode = m
+                    if m is .Fixed && s.doc.nodes[ix].w_pt < 24.0 {
+                        s.doc.nodes[ix].w_pt = 160.0
+                    }
+                    s.dirty = true
+                }
+            }
+        }
+        .SetNodeHMode(m) => {
+            if find_node_index(s.doc, s.selected_id) is .Some(ix) {
+                if s.doc.nodes[ix].id != 1u64 {
+                    s.doc.nodes[ix].h_mode = m
+                    if m is .Fixed && s.doc.nodes[ix].h_pt < 16.0 {
+                        s.doc.nodes[ix].h_pt = 36.0
+                    }
+                    s.dirty = true
+                }
+            }
+        }
+        .AdjustNodeW(delta) => {
+            if find_node_index(s.doc, s.selected_id) is .Some(ix) {
+                s.doc.nodes[ix].w_pt = std.num.clamp<f32>(s.doc.nodes[ix].w_pt + delta, 32.0, 960.0)
+                s.dirty = true
+            }
+        }
+        .AdjustNodeH(delta) => {
+            if find_node_index(s.doc, s.selected_id) is .Some(ix) {
+                s.doc.nodes[ix].h_pt = std.num.clamp<f32>(s.doc.nodes[ix].h_pt + delta, 18.0, 720.0)
+                s.dirty = true
+            }
+        }
+        .SetContainerKind(k) => {
+            if find_node_index(s.doc, s.selected_id) is .Some(ix) {
+                if s.doc.nodes[ix].id != 1u64 {
+                    s.doc.nodes[ix].kind = k
+                    s.dirty = true
+                }
+            }
+        }
+        .AdjustGap(delta) => {
+            if find_node_index(s.doc, s.selected_id) is .Some(ix) {
+                s.doc.nodes[ix].gap = std.num.clamp<f32>(s.doc.nodes[ix].gap + delta, 0.0, 48.0)
+                s.dirty = true
+            }
+        }
+        .AdjustPad(delta) => {
+            if find_node_index(s.doc, s.selected_id) is .Some(ix) {
+                s.doc.nodes[ix].pad = std.num.clamp<f32>(s.doc.nodes[ix].pad + delta, 0.0, 48.0)
+                s.dirty = true
+            }
+        }
+        .AdjustRadius(delta) => {
+            if find_node_index(s.doc, s.selected_id) is .Some(ix) {
+                s.doc.nodes[ix].radius = std.num.clamp<f32>(s.doc.nodes[ix].radius + delta, 0.0, 32.0)
+                s.dirty = true
+            }
+        }
+        .ToggleBorder => {
+            if find_node_index(s.doc, s.selected_id) is .Some(ix) {
+                s.doc.nodes[ix].border_w = if s.doc.nodes[ix].border_w > 0.0 { 0.0 } else { 1.0 }
+                if s.doc.nodes[ix].border_w > 0.0 && (s.doc.nodes[ix].border_hex.is_empty() || s.doc.nodes[ix].border_hex == "none") {
+                    s.doc.nodes[ix].border_hex = "#343230"
+                }
+                s.dirty = true
+            }
+        }
+        .SetFontPt(pt) => {
+            if find_node_index(s.doc, s.selected_id) is .Some(ix) {
+                s.doc.nodes[ix].font_pt = pt
+                s.dirty = true
+            }
+        }
+        .SetFontWeight(wt) => {
+            if find_node_index(s.doc, s.selected_id) is .Some(ix) {
+                s.doc.nodes[ix].font_weight = wt
+                s.dirty = true
+            }
+        }
+        .SetAlignMode(a) => {
+            if find_node_index(s.doc, s.selected_id) is .Some(ix) {
+                s.doc.nodes[ix].align_mode = a
+                s.dirty = true
+            }
+        }
+        .SetJustifyMode(j) => {
+            if find_node_index(s.doc, s.selected_id) is .Some(ix) {
+                s.doc.nodes[ix].justify_mode = j
+                s.dirty = true
+            }
+        }
+        .BindRoute(rix) => {
+            if find_node_index(s.doc, s.selected_id) is .Some(ix) {
+                s.doc.nodes[ix].route_idx = rix
+                s.dirty = true
+                if rix >= 0 && rix.to_u64() < s.doc.routes.len() {
+                    let rt = s.doc.routes[rix.to_u64()].clone()
+                    s.toast = "Wired '${s.doc.nodes[ix].name}' -> ${rt.method} ${rt.path}"
+                    s.toast_ok = true
+                }
+            }
+        }
+
+        // Backend mutations
+        .EditAppNs(val) => { s.doc.app_ns = move val; s.dirty = true }
+        .EditWinTitle(val) => { s.doc.window_title = move val; s.dirty = true }
+        .EditModelName(val) => { s.doc.model_name = move val; s.dirty = true }
+        .EditServiceName(val) => { s.doc.service_name = move val; s.dirty = true }
+
+        .AddDbColumn(ty) => {
+            let idx = s.doc.db_fields.len() + 1u64
+            let sql_t = if ty == "i64" || ty == "bool" { "INTEGER NOT NULL" } else { "TEXT NOT NULL" }
+            s.doc.db_fields.push(DbField {
+                name: "field_$idx"
+                ty
+                sql_type: sql_t
+            })
+            s.dirty = true
+        }
+        .RemoveDbColumn(ix) => {
+            if ix < s.doc.db_fields.len() && s.doc.db_fields.len() > 1u64 {
+                let next: Vec<DbField> = []
+                for i in 0..s.doc.db_fields.len() {
+                    if i != ix {
+                        next.push(s.doc.db_fields[i].clone())
+                    }
+                }
+                s.doc.db_fields = move next
+                s.dirty = true
+            }
+        }
+        .AddApiRoute => {
+            let idx = s.doc.routes.len() + 1u64
+            s.doc.routes.push(ApiRoute {
+                method: "POST"
+                path: "/action_$idx"
+                fn_name: "call_$idx"
+                ret_ty: s.doc.model_name.clone()
+                summary: "Generated endpoint #$idx"
+            })
+            s.dirty = true
+        }
+        .CycleRouteMethod(ix) => {
+            if ix < s.doc.routes.len() {
+                let cur = s.doc.routes[ix].method.clone()
+                s.doc.routes[ix].method = if cur == "GET" {
+                    "POST"
+                } else if cur == "POST" {
+                    "DELETE"
+                } else {
+                    "GET"
+                }
+                s.dirty = true
+            }
+        }
+        .EditRoutePath(ix, val) => {
+            if ix < s.doc.routes.len() {
+                s.doc.routes[ix].path = move val
+                s.dirty = true
+            }
+        }
+        .EditRouteFn(ix, val) => {
+            if ix < s.doc.routes.len() {
+                s.doc.routes[ix].fn_name = move val
+                s.dirty = true
+            }
+        }
+        .RemoveApiRoute(ix) => {
+            if ix < s.doc.routes.len() {
+                let next: Vec<ApiRoute> = []
+                for i in 0..s.doc.routes.len() {
+                    if i != ix {
+                        next.push(s.doc.routes[i].clone())
+                    }
+                }
+                s.doc.routes = move next
+                s.dirty = true
+            }
+        }
+
+        // Live Preview interactions
+        .PreviewEditInput(val) => {
+            s.preview_input = move val
+        }
+        .PreviewTriggerNode(nid) => {
+            if find_node_index(s.doc, nid) is .Some(ix) {
+                s.preview_calls += 1u64
+                let row_num = 1020u64 + s.preview_calls
+                let item_txt = if s.preview_input.trim().is_empty() {
+                    "Dispatch Order #$row_num"
+                } else {
+                    s.preview_input.trim()
+                }
+                if s.doc.nodes[ix].route_idx >= 0 && s.doc.nodes[ix].route_idx.to_u64() < s.doc.routes.len() {
+                    let rt = s.doc.routes[s.doc.nodes[ix].route_idx.to_u64()].clone()
+                    if rt.method == "POST" {
+                        s.preview_log.push("#$row_num  |  $item_txt  |  INSERTED")
+                    }
+                    s.toast = "Loopback ${rt.method} ${rt.path} -> ${rt.fn_name}() [200 OK · bsqlite committed]"
+                } else {
+                    s.toast = "Dispatched Msg.${s.doc.nodes[ix].action_msg} (count=${s.preview_calls})"
+                }
+                s.toast_ok = true
+            }
+        }
+
+        .LoadSamplePreset(which) => {
+            if which == 0u8 {
+                s.doc = default_showcase_doc()
+                s.selected_id = 9u64
+                s.toast = "Loaded template: Blood Dispatch Desk (pkg/ui + http.Api + bsqlite)"
+            } else {
+                s.doc = make_agent_dllm_preset()
+                s.selected_id = 14u64
+                s.toast = "Loaded template: Diffusion LLM Parallel Denoising Monitor"
+            }
+            s.left_tab = .Layers
+            s.right_tab = .Design
+            s.dirty = false
+            s.toast_ok = true
+        }
+    }
+    move cmds
+}
+
+// ---- Host File I/O Execution (runs on main UI thread outside pure reducer) ----
+pub fn load_blood_from_disk(mut s: AppState, path: str) needs { std.sys.Fs } {
+    let clean = path.trim()
+    if clean.is_empty() {
+        return
+    }
+    if !clean.ends_with(".blood") {
+        s.toast = "Only .blood files can be opened (got: $clean)"
+        s.toast_ok = false
+        return
+    }
+    let src = std.sys.Fs.read_text(clean.clone()) catch {
+        _ => {
+            s.toast = "Failed to read file: $clean"
+            s.toast_ok = false
+            return
+        }
+    }
+    let doc = import_blood(clean, src)
+    let first_sel = if doc.nodes.len() > 1u64 { doc.nodes[1].id } else { 1u64 }
+    let fname = doc.file_name.clone()
+    let n_cnt = doc.nodes.len()
+    s.doc = move doc
+    s.selected_id = first_sel
+    s.preview_mode = false
+    s.export_modal_open = false
+    s.dirty = false
+    s.toast = "Opened $fname ($n_cnt layers) — ready to edit & Export"
+    s.toast_ok = true
+}
+
+priv fn handle_pending_io(
+    mut s: AppState,
+) -> bool needs { ui.WindowHost, ui.desktop.Host, std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let op = s.pending_io
+    if op is .None {
+        return false
+    }
+    s.pending_io = .None
+
+    match op {
+        .None => false
+        .OpenExplorer => {
+            let picked = ui.desktop.open_files(ui.desktop.OpenFileOptions {
+                title: .Some("Open .blood File in Bigma")
+                prompt: .Some("Open in Bigma")
+                can_choose_files: true
+                can_choose_directories: false
+                allows_multiple: false
+                allowed_extensions: ["blood"]
+            }) catch {
+                _ => {
+                    s.toast = "Native file dialog unavailable in headless mode"
+                    s.toast_ok = false
+                    .None
+                }
+            }
+            if picked is .Some(paths) {
+                if !paths.is_empty() {
+                    load_blood_from_disk(mut s, paths[0].clone())
+                }
+            }
+            true
+        }
+
+        .QuickSaveBlood => {
+            if !s.doc.file_path.is_empty() {
+                let target = s.doc.file_path.clone()
+                match perform_export(s.doc, .BloodSource, s.export_scale, target) {
+                    .Ok(msg) => { s.dirty = false; s.toast = msg; s.toast_ok = true }
+                    .Err(err) => { s.toast = err; s.toast_ok = false }
+                }
+                true
+            } else {
+                s.pending_io = .SaveExport(.BloodSource)
+                handle_pending_io(mut s)
+            }
+        }
+
+        .SaveExport(fmt) => {
+            let ext = export_format_ext(fmt)
+            let stem = strip_known_ext(s.doc.file_name)
+            let suggested = "$stem.$ext"
+            let chosen = ui.desktop.save_file(ui.desktop.SaveFileOptions {
+                title: .Some("Export ${export_format_label(fmt)} from Bigma")
+                prompt: .Some("Export .$ext")
+                default_name: .Some(suggested.clone())
+                allowed_extensions: [ext.clone()]
+            }) catch {
+                _ => .Some(suggested)
+            }
+            if chosen is .Some(out_path) {
+                match perform_export(s.doc, fmt, s.export_scale, out_path.clone()) {
+                    .Ok(msg) => {
+                        if fmt is .BloodSource {
+                            s.doc.file_path = out_path.clone()
+                            s.doc.file_name = basename_of(out_path)
+                            s.dirty = false
+                        }
+                        s.toast = msg
+                        s.toast_ok = true
+                    }
+                    .Err(err) => {
+                        s.toast = err
+                        s.toast_ok = false
+                    }
+                }
+            }
+            true
+        }
+    }
+}
+
+priv fn run_bigma() -> u8 needs { ui.WindowHost, ui.desktop.Host, DropBridge, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let args = std.os.args()
+    let state = initial_state()
+
+    // Optional CLI flags for opening a `.blood` file, opening the Export modal (`--open-export`),
+    // or batch-verifying all export targets (`--export-all <dir>`).
+    let skip_next = false
+    let export_all_dir: str = ""
+    for i in 0..args.len() {
+        if skip_next {
+            skip_next = false
+        } else if args[i] == "--headless-render" || args[i] == "--frames" {
+            skip_next = true
+        } else if args[i] == "--export-all" && i + 1u64 < args.len() {
+            export_all_dir = args[i + 1u64].clone()
+            skip_next = true
+        } else if args[i] == "--open-export" {
+            state.export_modal_open = true
+        } else if args[i].ends_with(".blood") {
+            load_blood_from_disk(mut state, args[i].clone())
+        }
+    }
+
+    if !export_all_dir.is_empty() {
+        let _ = try { std.sys.Fs.make_dir_all(export_all_dir.clone())?; true } catch { _ => false }
+        let stem = strip_known_ext(state.doc.file_name)
+        let _ = perform_export(state.doc, .BloodSource, 1u8, "$export_all_dir/$stem.blood")
+        let _ = perform_export(state.doc, .WebWasm, 1u8, "$export_all_dir/$stem.html")
+        let _ = perform_export(state.doc, .Svg, 1u8, "$export_all_dir/$stem.svg")
+        let _ = perform_export(state.doc, .Png, 1u8, "$export_all_dir/$stem.png")
+        let _ = perform_export(state.doc, .Webp, 1u8, "$export_all_dir/$stem.webp")
+        let _ = perform_export(state.doc, .Jpg, 1u8, "$export_all_dir/$stem.jpg")
+        let _ = perform_export(state.doc, .Bmp, 1u8, "$export_all_dir/$stem.bmp")
+        return 0u8
+    }
+
+    let sh = ui.Window.open(1440.0, 880.0, "Bigma — Visual Full-Stack Blood Builder", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+    if !sh.is_open() {
+        return 2u8
+    }
+    defer sh.close()
+    let _ = sh.set_min_size(1040.0, 660.0)
+    let _ = DropBridge.install(sh.host_handle())
+
+    let scene = ui.Scene.open<Msg>(640u64, 1440.0, 880.0)
+    let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(
+        32u64,
+        ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 },
+    )
+    let fallback_text = ui.OutlineText { advance: 7.5 }
+
+    let init_kind = scene.step_host_with(state, mut sh, draw_editor)
+    if !(init_kind is ui.engine.FrameKind.Idle) {
+        let _ = sh.present(mut scene, init_kind, scene.wants_frame())
+    }
+
+    let open = true
+    while open {
+        open = {
+            let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 32u64)
+            sh.poll_inputs_with(16u64, mut into, mut scene, mut state, fallback_text, draw_editor, update_editor)
+        }
+        if open {
+            if DropBridge.poll_path() is .Some(dropped_path) {
+                load_blood_from_disk(mut state, dropped_path)
+                scene.invalidate()
+            }
+            if handle_pending_io(mut state) {
+                scene.invalidate()
+            }
+            let kind = scene.step_host_with(state, mut sh, draw_editor)
+            if !(kind is ui.engine.FrameKind.Idle) {
+                let _ = sh.present(mut scene, kind, scene.wants_frame())
+            }
+        }
+    }
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.SystemEnv,
+        std.sys.FsSys,
+        std.sys.SystemFs,
+        std.sys.SystemProcess,
+        ui.WindowHost,
+        ui.desktop.DesktopSys,
+        BigmaDropSys,
+    } {
+        provide {
+            ui.desktop.Host.Live,
+            DropBridge.Live,
+        } {
+            run_bigma()
+        }
+    }
+}
